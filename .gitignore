@@ -1,0 +1,12 @@
+# data
+datasets/
+
+# cache
+__pycache__
+
+# results
+results/
+
+# files
+task.qsub
+explore.ipynb

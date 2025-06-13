@@ -1,0 +1,15 @@
+# Model info
+pmcclip : {
+    "text_encoder.pth": "https://huggingface.co/datasets/axiong/pmc_oa/resolve/main/text_encoder.pth",
+    "image_encoder(resnet50).pth": "https://huggingface.co/datasets/axiong/pmc_oa/resolve/main/image_encoder(resnet50).pth",
+    "text_projection_layer.pth": "https://huggingface.co/datasets/axiong/pmc_oa/resolve/main/text_projection_layer.pth",
+}
+biomedclip: 'hf-hub:microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224'
+pubmedclip: 'https://huggingface.co/sarahESL/PubMedCLIP/resolve/main/PubMedCLIP_ViT32.pth'
+
+# This is my Hugging Face `read` and `write` tokens. Please replace it to yours.
+# `read` token: for downloading models
+# `write` token: for uploading your models to Hugging Face
+# For your information: https://huggingface.co/settings/tokens
+hf_read_token : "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"  # Hugging Face `read` Token
+hf_write_token : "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"  # Hugging Face `write` Token
