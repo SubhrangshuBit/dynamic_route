@@ -13,13 +13,13 @@ ID_to_DIRNAME = {
     'eurosat': 'eurosat',
     'oasis3': 'OASIS3',
     'bmc': 'BMC',
-    'dr_regular': 'MedIMeta',
-    'dr_uwf': 'MedIMeta',
-    'fundus': 'MedIMeta',
-    'glaucoma': 'MedIMeta',
-    'bus': 'MedIMeta',
-    'mammo_calc': 'MedIMeta',
-    'mammo_mass': 'MedIMeta',
+    'dr_regular': 'medimeta',
+    'dr_uwf': 'medimeta',
+    'fundus': 'medimeta',
+    'glaucoma': 'medimeta',
+    'bus': 'medimeta',
+    'mammo_calc': 'medimeta',
+    'mammo_mass': 'medimeta',
 }
 
 def build_dataset(set_id, transform, data_root, mode='id', n_shot=None):
@@ -34,7 +34,7 @@ def build_dataset(set_id, transform, data_root, mode='id', n_shot=None):
         testset = datasets.ImageFolder(testdir, transform=transform)
     
     # medical imaging datasets
-    elif ID_to_DIRNAME[set_id] == 'MedIMeta':
+    elif ID_to_DIRNAME[set_id] == 'medimeta':
         testdir = os.path.join(data_root, ID_to_DIRNAME[set_id])
         testset = MedIMeta(data_path=testdir, 
                            dataset_id=set_id,
@@ -90,7 +90,7 @@ def prepare_imagenet_classnames(set_id, imagenet_classes):
     return classnames
 
 def prepare_medimeta_classnames(set_id, dataset):
-    assert ID_to_DIRNAME[set_id] == 'MedIMeta'
+    assert ID_to_DIRNAME[set_id] == 'medimeta'
 
     classnames = []
     if set_id in ['dr_regular', 'dr_uwf']:

@@ -1,8 +1,10 @@
 import torch
 import torchio as tio
 from PIL import Image
-from monai.transforms import CropForeground
 from torchvision import transforms
+from data.datautils import ID_to_DIRNAME
+from monai.transforms import CropForeground
+
 
 
 try:
@@ -57,9 +59,13 @@ def convert_to_rgb(image):
 # Standard transformations for the model
 def create_standard_clip_transforms(data_name: str, resolution=224):
     if data_name not in default_preprocessing_dict:
-        raise NotImplementedError(f'The dataset {data_name} is not supported')
+        if ID_to_DIRNAME[data_name] not in default_preprocessing_dict:
+            raise NotImplementedError(f'The dataset {data_name} is not supported')
     
-    config = default_preprocessing_dict[data_name]
+    if ID_to_DIRNAME[data_name] in default_preprocessing_dict:
+        config = default_preprocessing_dict[ID_to_DIRNAME[data_name]]
+    else:
+        config = default_preprocessing_dict[data_name]
     # Natural images
     if data_name in ['A', 'K']:
         normalize = transforms.Normalize(mean=config['normalization'][0], std=config['normalization'][1])
@@ -74,7 +80,7 @@ def create_standard_clip_transforms(data_name: str, resolution=224):
         ])
     
     # Medical images
-    elif data_name == "medimeta":
+    elif ID_to_DIRNAME[data_name] == "medimeta":
         normalize = transforms.Normalize(mean=config['normalization'][0], std=config['normalization'][1])
         base_transform = transforms.Compose([
             transforms.Resize(resolution, interpolation=BICUBIC),

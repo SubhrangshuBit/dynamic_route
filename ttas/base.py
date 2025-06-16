@@ -32,7 +32,7 @@ class BaseTTAModule(nn.Module):
         # imagenet variants
         if set_id in ['A', 'R', 'K', 'V', 'I']:
             classnames = prepare_imagenet_classnames(set_id, imagenet_classes)
-        elif ID_to_DIRNAME[set_id] == 'MedIMeta':
+        elif ID_to_DIRNAME[set_id] == 'medimeta':
             classnames = prepare_medimeta_classnames(set_id, dataset)
         elif len(set_id) > 1: 
             classnames = eval("{}_classes".format(set_id.lower()))
