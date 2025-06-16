@@ -32,19 +32,7 @@ default_preprocessing_dict = {
         'img_size': 128,
         'normalization': 'z-normalize',
     },
-    'dr_regular': {
-        'img_size': 224,
-        'normalization': [[0.5]*3, [0.5]*3],
-    },
-    'dr_uwf': {
-        'img_size': 224,
-        'normalization': [[0.5]*3, [0.5]*3],
-    },
-    'fundus': {
-        'img_size': 224,
-        'normalization': [[0.5]*3, [0.5]*3],
-    },
-    'glaucoma': {
+    'medimeta': {
         'img_size': 224,
         'normalization': [[0.5]*3, [0.5]*3],
     },
@@ -86,7 +74,7 @@ def create_standard_clip_transforms(data_name: str, resolution=224):
         ])
     
     # Medical images
-    elif data_name in ['dr_regular', 'dr_uwf', 'fundus', 'glaucoma']:
+    elif data_name == "medimeta":
         normalize = transforms.Normalize(mean=config['normalization'][0], std=config['normalization'][1])
         base_transform = transforms.Compose([
             transforms.Resize(resolution, interpolation=BICUBIC),
