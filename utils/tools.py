@@ -109,6 +109,7 @@ def accuracy(output, target, topk=(1,)):
     pred = pred.t()
     correct = pred.eq(target.view(1, -1).expand_as(pred))
     df_dict = {
+        'logits': output.to("cpu").float().numpy(),
         'confidence': conf.item(),
         'pred_label': pred.item(),
         'true_label': target.item(),

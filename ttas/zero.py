@@ -69,7 +69,7 @@ class Zero(BaseTTAModule):
             self.z_txt = z_txt
         
         # forward views online
-        z_img = self.model.get_image_features(views) 
+        z_img = self.model.get_image_features(views)
 
         # compute probabilities and confidence filter 
         l = z_img @ z_txt.t() # unscaled logits

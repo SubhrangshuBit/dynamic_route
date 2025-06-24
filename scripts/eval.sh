@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # Define arrays for parameters
-set_ids=("dr_regular" "dr_uwf" "fundus" "glaucoma" "bus" "mammo_calc" "mammo_mass")
-dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case_category" "pathology" "pathology")
-architectures=("ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip")
+set_ids=("dr_regular" "dr_uwf" "bus" "mammo_mass") # "fundus" "glaucoma" "mammo_calc"
+dataset_modes=("DR_level" "DR_level" "case_category" "pathology") # "disease_presence" "Glaucoma_suspect" "pathology"
+architectures=("ViT-B/16" "biomedclip") # "ViT-B/32" "pubmedclip"
 tuners=("Zero" "ZeroShot")
 seeds_zero=(0 1 2)
 seeds_zeroshot=(0)
@@ -41,7 +41,8 @@ for i in "${!set_ids[@]}"; do
                     --arch "$arch" \
                     --tuner "$tuner" \
                     --seed "$seed" \
-                    --pretrained "$pretrained_arg"
+                    --pretrained "$pretrained_arg" \
+                    --results_dir "./results/masking/"
             done
         done
     done

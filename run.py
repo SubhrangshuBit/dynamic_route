@@ -12,7 +12,6 @@ from utils.tools import (
 from data import prepare_dataset
 from ttas import get_tta_module
 
-
 def create_results_filename(tta_module, args):
     alg_name = str(tta_module)
     name = f"{alg_name}_{args.arch.replace('/', '-')}_{args.pretrained}" 
@@ -81,7 +80,7 @@ def main(args):
     tta_module.prepare_for_training(set_id, val_dataset)
     
     # run evaluation over the dataset
-    results[set_id] = test_time_adapt_eval(val_loader, tta_module, args)
+    df, results[set_id] = test_time_adapt_eval(val_loader, tta_module, args)
     
     # log and release memory
     accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
@@ -98,6 +97,9 @@ def main(args):
     
     results = augment_results(results, args)
     display_results(results, save_to=output_path)
+    # Save Zero-shot results separately
+    if args.seed == 0:
+        df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
 
 
 def test_time_adapt_eval(val_loader, tta_module, args):
@@ -166,9 +168,7 @@ def test_time_adapt_eval(val_loader, tta_module, args):
     print("=> Finished evaluation.")
     results_dict = dict(zip([m.name for m in progress.meters], [m.avg for m in progress.meters]))
     df = pd.DataFrame(df)
-    if args.seed == 0:
-        df.to_csv(f"./results/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
-    return results_dict
+    return df, results_dict
 
 
 if __name__ == '__main__':

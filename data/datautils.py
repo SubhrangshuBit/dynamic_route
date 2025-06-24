@@ -95,7 +95,7 @@ def prepare_medimeta_classnames(set_id, dataset):
     classnames = []
     if set_id in ['dr_regular', 'dr_uwf']:
         classnames = [v.split(": ")[1].replace('NPDR', 'Nonproliferative Diabetic Retinopathy').replace('PDR', 'Proliferative Diabetic Retinopathy').lower() 
-                       for v in dataset.classes.values()]
+                      for v in dataset.classes.values()]
     else:
         classnames = [v.lower() for v in dataset.classes.values()]
 

@@ -3,8 +3,14 @@ import torch.nn as nn
 from contextlib import nullcontext
 
 from clip import load, tokenize
+from utils import mask_image_features
 from maple_clip.maple import CustomCLIP as MaPLeCLIP
 from open_clip import create_model_and_transforms, get_tokenizer
+from loralib import (
+    PlainMultiheadAttentionLoRA, 
+    INDEX_POSITIONS_TEXT, 
+    INDEX_POSITIONS_VISION
+)
 
 class TextEncoder(nn.Module):
     def __init__(self, clip_model, openclip=False):
@@ -47,9 +53,10 @@ class TextEncoder(nn.Module):
 
 class ClipWrapper(nn.Module):
     def __init__(self, 
-                 device, 
+                 device,
                  arch="ViT-B/16",
                  pretrained="openai",
+                 lora=True,
                  ctx_init=None, 
                  freeze_vision=False,
                  freeze_text=False,
@@ -59,6 +66,9 @@ class ClipWrapper(nn.Module):
 
         super(ClipWrapper, self).__init__()
         self.arch = arch
+        self.lora = lora
+        if self.lora:
+            self.position='all'
         self.pretrained = pretrained
         if pretrained == "openai":
             if arch == 'pubmedclip':
@@ -69,11 +79,11 @@ class ClipWrapper(nn.Module):
                 checkpoint = torch.load("../huggingface/clip/PubMedCLIP_ViT32.pth", weights_only=True)
                 clip.load_state_dict(checkpoint['state_dict'])
             else:                    
-                clip, _, _ = load(arch, device=device)
+                clip, _, _ = load(self.arch, device=device)
                 self.tokenize_callable = tokenize
         else:
-            clip, _, _ = create_model_and_transforms(arch, device=device)
-            self.tokenize_callable = get_tokenizer(arch)
+            clip, _, _ = create_model_and_transforms(self.arch, device=device)
+            self.tokenize_callable = get_tokenizer(self.arch)
         
         self.name = f"CLIP-{arch}"
         # print("Model arch: \n", clip)
@@ -150,24 +160,74 @@ class ClipWrapper(nn.Module):
                 classifiers.append(classifier)
             norm_feats = torch.stack(classifiers, dim=0)
 
-        return norm_feats  
+        return norm_feats
     
 
     def get_image_features(self, image):
         image_features = self.image_encoder(image.type(self.dtype))
         image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        # FIXME: When not experimenting remove this
+        # image_features = mask_image_features(image_features,
+        #                                         mask_ratio=0.50,
+        #                                         mask_type="bottom",
+        #                                         mask_value=0.0
+        #                                         )
         return image_features
+    
+    def apply_lora(self, args):
+        list_lora_layers = []
+        if not self.freeze_text:
+            indices = INDEX_POSITIONS_TEXT[self.position]
+            if not self.text_encoder.openclip:
+                text_encoder = self.text_encoder.transformer
+            else:
+                print("Yet to implement")
+            for i, block in enumerate(text_encoder.resblocks):
+                print(f"Residual Attention Block {i}: {block}")
+                if i in indices:
+                    for name, submodule in block.named_children():
+                        if isinstance(submodule, nn.MultiheadAttention):
+                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
+                                submodule, 
+                                enable_lora=args.params,
+                                r=args.r, 
+                                lora_alpha=args.alpha, 
+                                dropout_rate=args.dropout_rate
+                            )
+                            setattr(block, name, new_multi_head_lora)
+                            list_lora_layers.append(new_multi_head_lora)
+
+        if not self.freeze_vision:
+            indices = INDEX_POSITIONS_VISION[self.arch][self.position]
+            if not self.text_encoder.openclip:
+                vision_encoder = self.image_encoder.transformer
+            else:
+                print("Yet to implement")
+            for i, block in enumerate(vision_encoder.resblocks):
+                print(f"Residual Attention Block {i}: {block}")
+                if i in indices:
+                    for name, submodule in block.named_children():
+                        if isinstance(submodule, nn.MultiheadAttention):
+                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
+                                submodule, 
+                                enable_lora=args.params, 
+                                r=args.r, 
+                                lora_alpha=args.alpha, 
+                                dropout_rate=args.dropout_rate
+                            )
+                            setattr(block, name, new_multi_head_lora)
+                            list_lora_layers.append(new_multi_head_lora)
+        return list_lora_layers
 
 
     def inference(self, image):
         # encode images (you don't need gradients if you only learn the textual prompts)
         cm = torch.no_grad if self.freeze_vision else nullcontext
         with cm():
-            image_features = self.image_encoder(image.type(self.dtype))
-            image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        
+            image_features = self.get_image_features(image)
+
         # encode texts
-        cm = torch.no_grad if self.freeze_text  else nullcontext
+        cm = torch.no_grad if self.freeze_text else nullcontext
         with cm():
             if self.cache_text_features:
                 if not hasattr(self, "text_features") or self.text_features is None:

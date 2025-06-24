@@ -5,10 +5,10 @@ import torch
 import contextlib
 import pandas as pd
 import SimpleITK as sitk
+import torch.nn.functional as F
 
 from evaluate import load
 from transformers import AutoModelForCausalLM, AutoTokenizer
-
 
 def download_pretrained_model(config):
     """
@@ -114,13 +114,67 @@ def print_parameters(model):
         f"Trainable%: {100 * trainable_params / all_param:.2f}%"
     )
 
-# ---------- Metrics ----------
+def mask_image_features(image_features, mask_ratio=0.1, mask_type='random', mask_value=0.0):
+    """
+    Masks a certain portion of image features after encoding and normalization.
+    
+    Args:
+        image_features: Input image features tensor
+        mask_ratio (float): Proportion of features to mask (0.0 to 1.0)
+        mask_type (str): Type of masking - 'random', 'top', 'bottom'
+        mask_value (float): Value to set masked features to (default: 0.0)
+    
+    Returns:
+        torch.Tensor: Masked image features with shape (1, 512)
+    """    
+    # Apply masking based on specified parameters
+    if mask_ratio <= 0.0:
+        return image_features
+    
+    # Handle the case where features have shape
+    # The masking happens along the feature dimension (dim=1)
+    batch_size, feature_dim = image_features.shape  # (1, 512)
+    num_mask = int(feature_dim * mask_ratio)
+    
+    if num_mask == 0:
+        return image_features
+    
+    # Ensure we don't mask all features
+    if num_mask >= feature_dim:
+        num_mask = feature_dim - 1
+    
+    if mask_type == 'random':
+        # Randomly mask features across the feature dimension
+        mask_indices = torch.randperm(feature_dim)[:num_mask]
+        mask = torch.ones(feature_dim, device=image_features.device)
+        mask[mask_indices] = 0
+        mask = mask.unsqueeze(0)  # Shape: (1, 512)
+        
+    elif mask_type == 'top':
+        # Mask the first num_mask features (top-k masking)
+        mask = torch.ones_like(image_features)
+        mask[:, :num_mask] = 0  # Mask first num_mask features
+        
+    elif mask_type == 'bottom':
+        # Mask the last num_mask features
+        mask = torch.ones_like(image_features)
+        mask[:, -num_mask:] = 0  # Mask last num_mask features
+        
+    else:
+        raise ValueError(f"Unknown mask_type: {mask_type}. Use 'random', 'top', or 'bottom'")
+    
+    # Apply mask
+    masked_features = image_features * mask + mask_value * (1 - mask)
+    
+    return masked_features
+
+# ---------- Metrics ---------- #
 rouge_metric = load("rouge")
 bertscore_metric = load("bertscore")
 bleu_metric = load("bleu")
 meteor_metric = load("meteor")
 
-def compute_scores_and_save(patient_id: str, prompt: str, flag: bool, generated: str, ground_truth: str, save_path: str=None, append: bool=False)    -> dict[str, Any]:
+def compute_scores_and_save(patient_id: str, prompt: str, flag: bool, generated: str, ground_truth: str, save_path: str=None, append: bool=False):
     rouge = rouge_metric.compute(predictions=[generated], references=[ground_truth])
     bert = bertscore_metric.compute(predictions=[generated], references=[ground_truth], lang="en")
     bleu = bleu_metric.compute(predictions=[generated], references=[[ground_truth]])
@@ -183,6 +237,7 @@ def resample_volume(volume_input_path, volume_output_path, interpolator=sitk.sit
     writer.SetFileName(volume_output_path)
     writer.Execute(volume)
 
+# ---------- Data ---------- #
 def get_oasis_data():
     # _T1w_resampled_skull_stripped
     # _T2w_resampled_skull_stripped
