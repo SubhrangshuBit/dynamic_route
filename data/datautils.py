@@ -2,17 +2,21 @@ import os
 import pandas as pd
 from medimeta import MedIMeta
 from data.bmc import BMCDataset
+from .imagenet_prompts import *
 from .imagenet_variants import *
 from data.oasis import OASISDataset
 import torchvision.datasets as datasets
 
 ID_to_DIRNAME = {
+    # Natural image benchmark
     'I': 'imagenet',
     'A': 'imagenet-a',
     'K': 'imagenet-sketch',
     'eurosat': 'eurosat',
-    'oasis3': 'OASIS3',
+    # In-house benchmark
     'bmc': 'BMC',
+    'oasis3': 'OASIS3',
+    # MedIMeta benchmark
     'dr_regular': 'medimeta',
     'dr_uwf': 'medimeta',
     'fundus': 'medimeta',
@@ -22,7 +26,13 @@ ID_to_DIRNAME = {
     'mammo_mass': 'medimeta',
 }
 
-def build_dataset(set_id, transform, data_root, mode='id', n_shot=None):
+def build_dataset(set_id, transform, data_root, 
+                  mode='id', 
+                  split="test",
+                  few_shot=None,
+                  seed=0,
+                  ):
+    #TODO: Add few-shot capability in imagenet dataset
     if set_id == 'I':
         # ImageNet validation set
         testdir = os.path.join(os.path.join(data_root, ID_to_DIRNAME[set_id]), 'val')
@@ -40,7 +50,9 @@ def build_dataset(set_id, transform, data_root, mode='id', n_shot=None):
                            dataset_id=set_id,
                            task_name=' '.join(mode.split('_')),  # DR level
                            transform=transform,
-                           split="test",
+                           split=split,
+                           n_shots=few_shot,
+                           few_shot_seed=seed,
                            )
     # oasis3
     elif set_id == 'oasis3':

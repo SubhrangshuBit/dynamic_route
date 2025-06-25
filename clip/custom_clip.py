@@ -6,11 +6,6 @@ from clip import load, tokenize
 from utils import mask_image_features
 from maple_clip.maple import CustomCLIP as MaPLeCLIP
 from open_clip import create_model_and_transforms, get_tokenizer
-from loralib import (
-    PlainMultiheadAttentionLoRA, 
-    INDEX_POSITIONS_TEXT, 
-    INDEX_POSITIONS_VISION
-)
 
 class TextEncoder(nn.Module):
     def __init__(self, clip_model, openclip=False):
@@ -56,7 +51,6 @@ class ClipWrapper(nn.Module):
                  device,
                  arch="ViT-B/16",
                  pretrained="openai",
-                 lora=True,
                  ctx_init=None, 
                  freeze_vision=False,
                  freeze_text=False,
@@ -66,9 +60,6 @@ class ClipWrapper(nn.Module):
 
         super(ClipWrapper, self).__init__()
         self.arch = arch
-        self.lora = lora
-        if self.lora:
-            self.position='all'
         self.pretrained = pretrained
         if pretrained == "openai":
             if arch == 'pubmedclip':
@@ -173,52 +164,6 @@ class ClipWrapper(nn.Module):
         #                                         mask_value=0.0
         #                                         )
         return image_features
-    
-    def apply_lora(self, args):
-        list_lora_layers = []
-        if not self.freeze_text:
-            indices = INDEX_POSITIONS_TEXT[self.position]
-            if not self.text_encoder.openclip:
-                text_encoder = self.text_encoder.transformer
-            else:
-                print("Yet to implement")
-            for i, block in enumerate(text_encoder.resblocks):
-                print(f"Residual Attention Block {i}: {block}")
-                if i in indices:
-                    for name, submodule in block.named_children():
-                        if isinstance(submodule, nn.MultiheadAttention):
-                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
-                                submodule, 
-                                enable_lora=args.params,
-                                r=args.r, 
-                                lora_alpha=args.alpha, 
-                                dropout_rate=args.dropout_rate
-                            )
-                            setattr(block, name, new_multi_head_lora)
-                            list_lora_layers.append(new_multi_head_lora)
-
-        if not self.freeze_vision:
-            indices = INDEX_POSITIONS_VISION[self.arch][self.position]
-            if not self.text_encoder.openclip:
-                vision_encoder = self.image_encoder.transformer
-            else:
-                print("Yet to implement")
-            for i, block in enumerate(vision_encoder.resblocks):
-                print(f"Residual Attention Block {i}: {block}")
-                if i in indices:
-                    for name, submodule in block.named_children():
-                        if isinstance(submodule, nn.MultiheadAttention):
-                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
-                                submodule, 
-                                enable_lora=args.params, 
-                                r=args.r, 
-                                lora_alpha=args.alpha, 
-                                dropout_rate=args.dropout_rate
-                            )
-                            setattr(block, name, new_multi_head_lora)
-                            list_lora_layers.append(new_multi_head_lora)
-        return list_lora_layers
-
 
     def inference(self, image):
         # encode images (you don't need gradients if you only learn the textual prompts)

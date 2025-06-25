@@ -1,40 +1,15 @@
 import os
 import torch
 import argparse
-import pandas as pd
 import torch.utils.data
 import torch.backends.cudnn as cudnn
 
-from utils.tools import (
-    Summary, AverageMeter, ProgressMeter, 
-    accuracy, display_results, print, arg_in_results, seed_everything
-)
-from data import prepare_dataset
 from ttas import get_tta_module
-
-def create_results_filename(tta_module, args):
-    alg_name = str(tta_module)
-    name = f"{alg_name}_{args.arch.replace('/', '-')}_{args.pretrained}" 
-    if args.maple:
-        name += f"_maple"
-    name += f"_seed{args.seed}"
-    name = name.replace("/", "_")
-    if args.templates:
-        name += f"_templates"
-    return name
-
-
-def augment_results(results, args):
-    results = arg_in_results(results, "seed", args.seed)
-    results = arg_in_results(results, "arch", args.arch)
-    results = arg_in_results(results, "pretrained", args.pretrained)
-    results = arg_in_results(results, "templates", bool(args.templates))
-    results = arg_in_results(results, "maple", bool(args.maple))
-    return results
-
+from data import prepare_dataset
+from utils.tools import (display_results, print, seed_everything)
+from utils.run_utils import (create_results_filename, augment_results, train_adapt, test_time_adapt_eval)
 
 def main(args):
-    
     # reproducibility
     seed_everything(args.seed)
     torch.use_deterministic_algorithms(True, warn_only=True) # warn_only needed to allow for torch.topk
@@ -44,131 +19,153 @@ def main(args):
     if args.arch  == "biomedclip": # reset the huggingface id for biomedclip
         args.arch = "hf-hub:microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224"
     tta_module = get_tta_module(
-        args.tuner, 
-        **dict(model=args.model, 
-        arch=args.arch, 
-        use_templates=args.templates,
-        pretrained=args.pretrained,
-        gpu=args.gpu, 
-        ctx_init=args.ctx_init,
-        maple_weights=args.maple,
-        seed=args.seed)
-    )
+        args.tuner,
+        **dict(
+            # arch
+            gpu=args.gpu,
+            arch=args.arch, 
+            seed=args.seed,
+            model=args.model, 
+            ctx_init=args.ctx_init,
+            # lora - only relevant for Adapt
+            r=args.r,
+            lr=args.lr,
+            eval=args.eval,
+            alpha=args.alpha,
+            params=args.params,
+            k_shot=args.k_shot,
+            n_iters=args.n_iters,
+            position=args.position,
+            dropout_rate=args.dropout_rate,
+            # weights
+            maple_weights=args.maple,
+            pretrained=args.pretrained,
+            use_templates=args.templates,
+            )
+        )
     tta_module = tta_module.to(args.gpu)
     
     # iterating through eval datasets
     set_id = args.set_id
     results = {}
-    print("=> Evaluating on testset [{}]".format(set_id))
-
-    # create dataset
-    val_dataset = prepare_dataset(tta_module, set_id, args.num_views, args.resolution, args.dataset_mode)
-        
-    # create dataloader
-    val_loader = torch.utils.data.DataLoader(
-        val_dataset,
-        batch_size=1, # episodic TTA!
-        shuffle=True, # irrelevant 
-        num_workers=args.workers, 
-        pin_memory=True,
-        drop_last=False
-    )
-    print("=> Number of test samples {} (# classes = {})".format(len(val_loader), len(val_dataset.classes)))
-
-    # prepare the model for the current dataset
-    # (set the class names and their embeddings for the current dataset)
-    tta_module.prepare_for_training(set_id, val_dataset)
     
-    # run evaluation over the dataset
-    df, results[set_id] = test_time_adapt_eval(val_loader, tta_module, args)
-    
-    # log and release memory
-    accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
-    print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
-    del val_dataset, val_loader
+    if args.eval:
+        print("=> Evaluating on testset [{}]".format(set_id))
 
-    # create the folder
-    results_dir = args.results_dir + "/" + set_id if args.debug_steps ==-1 else args.results_dir+"_debug"
-    os.makedirs(results_dir, exist_ok=True)
-    
-    # create the filename (including parameters)
-    name = create_results_filename(tta_module, args)
-    output_path = os.path.join(results_dir, f"{name}.csv")
-    
-    results = augment_results(results, args)
-    display_results(results, save_to=output_path)
-    # Save Zero-shot results separately
-    if args.seed == 0:
-        df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
-
-
-def test_time_adapt_eval(val_loader, tta_module, args):
-    
-    # initialize meters
-    batch_time = AverageMeter('Time[s]', ':4.3f', Summary.AVERAGE)
-    top1 = AverageMeter('Acc@1[%]', ':4.2f', Summary.AVERAGE)
-    # top5 = AverageMeter('Acc@5[%]', ':4.2f', Summary.AVERAGE)
-    # top10 = AverageMeter('Acc@10[%]', ':4.2f', Summary.AVERAGE)
-    progress = ProgressMeter(
-        num_batches=len(val_loader),
-        meters=[batch_time, 
-                top1, 
-                # top5, 
-                # top10
-                ],
-        prefix='Test: '
-    )
-
-    # reset model and switch to evaluate mode
-    tta_module.eval()
-    # list to store results
-    df = []
-    # iterate through the validation set
-    for i, (images, target) in enumerate(val_loader):
-        
-        # enable debug mode
-        if args.debug_steps!=-1 and (i+1) == args.debug_steps:
-            print("Debug mode is on. Quitting early...")
-            break
-        
-        # move the data to the GPU
-        target = target.to(args.gpu, non_blocking=True)
-        images = [img.to(args.gpu, non_blocking=True) for img in images]
-        images = torch.cat(images, dim=0)
-
-        # tta with zero temp is implemented in the forward pass of the model
-        with torch.cuda.amp.autocast():
+        # create dataset
+        test_dataset = prepare_dataset(
+            tta_module, 
+            set_id, 
+            args.num_views, 
+            args.resolution, 
+            args.dataset_mode, 
+            split="test"
+        )
             
-            # measure tta time with cuda events
-            start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-            start_event.record()
+        # create dataloader
+        test_loader = torch.utils.data.DataLoader(
+            test_dataset,
+            batch_size=1, # episodic TTA!
+            shuffle=True, # irrelevant 
+            num_workers=args.workers, 
+            pin_memory=True,
+            drop_last=False
+        )
+        print("=> Number of test samples {} (# classes = {})".format(len(test_loader), len(test_dataset.classes)))
 
-            # actual tta here
-            output = tta_module(images)
+        # prepare the model for the current dataset
+        # (set the class names and their embeddings for the current dataset)
+        tta_module.prepare_for_training(set_id, test_dataset)
+    
+        # run evaluation over the dataset
+        df, results[set_id] = test_time_adapt_eval(test_loader, tta_module, args)
+        # log and release memory
+        accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
+        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
+        del test_dataset, test_loader
 
-            # finish measuring time
-            end_event.record()
-            torch.cuda.synchronize()
+        # create the folder
+        results_dir = args.results_dir + "/" + set_id if args.debug_steps ==-1 else args.results_dir+"_debug"
+        os.makedirs(results_dir, exist_ok=True)
+        
+        # create the filename (including parameters)
+        name = create_results_filename(tta_module, args)
+        output_path = os.path.join(results_dir, f"{name}.csv")
+        
+        results = augment_results(results, args)
+        display_results(results, save_to=output_path)
+        # Save Zero-shot results separately
+        if args.seed == 0:
+            df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
+    else:
+        # run training over the dataset
+        print("=> Training on trainset [{}]".format(set_id))
+
+        # create dataset
+        train_dataset = prepare_dataset(
+            tta_module, 
+            set_id, 
+            args.num_views, 
+            args.resolution, 
+            args.dataset_mode, 
+            split="train",
+            few_shot=args.k_shot,
+            seed=args.seed
+        )
             
-        # measure accuracy
-        # acc1, acc5, acc10 = accuracy(output, target, topk=(1, ))
-        acc1, ex_res = accuracy(output, target, topk=(1,))
-        top1.update(val=acc1[0], n=1)
-        # top5.update(val=acc5[0], n=1)
-        # top10.update(val=acc10[0], n=1)
-        df.append(ex_res)
+        # create dataloader
+        train_loader = torch.utils.data.DataLoader(
+            train_dataset,
+            batch_size=args.batch_size,
+            shuffle=True, 
+            num_workers=args.workers, 
+            pin_memory=True,
+            drop_last=False
+        )
+        print("=> Number of train samples {} (# classes = {})".format(len(train_loader), len(train_dataset.classes)))
 
-        # measure elapsed time and display updates
-        batch_time.update(start_event.elapsed_time(end_event)/1000, n=1)
-        if (i+1) % args.print_freq == 0 or (i+1) == len(val_loader):
-            print(i+1)
-            #FIXME progress.display(i+1)
+        # prepare the model for the current dataset
+        # (set the class names and their embeddings for the current dataset)
+        tta_module.prepare_for_training(set_id, train_dataset)
 
-    # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
-    print("=> Finished evaluation.")
-    results_dict = dict(zip([m.name for m in progress.meters], [m.avg for m in progress.meters]))
-    df = pd.DataFrame(df)
-    return df, results_dict
+        # train
+        trained_tta_module = train_adapt(train_loader, tta_module, args)
+        del train_dataset, train_loader
+
+        # test
+        # for set_id, dataset_mode in zip(["dr_uwf", "glaucoma", "fundus", "K"], ["DR_level", "Glaucoma_suspect", "disease_presence", ""]):
+        print("=> Evaluating on testset [{}]".format(set_id))
+        # create dataset
+        test_dataset = prepare_dataset(
+            trained_tta_module,
+            set_id, 
+            args.num_views, 
+            args.resolution, 
+            args.dataset_mode,
+            split="test"
+        )
+
+        # create dataloader
+        test_loader = torch.utils.data.DataLoader(
+            test_dataset,
+            batch_size=1, # episodic TTA!
+            shuffle=True, # irrelevant 
+            num_workers=args.workers, 
+            pin_memory=True,
+            drop_last=False
+        )
+        print("=> Number of test samples {} (# classes = {})".format(len(test_loader), len(test_dataset.classes)))
+
+        # prepare the model for the current dataset
+        # (set the class names and their embeddings for the current dataset)
+        trained_tta_module.prepare_for_training(set_id, test_dataset)
+    
+        # run evaluation over the dataset
+        df, results[set_id] = test_time_adapt_eval(test_loader, trained_tta_module, args)
+        # log and release memory
+        accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
+        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
+        del test_dataset, test_loader
 
 
 if __name__ == '__main__':
@@ -176,34 +173,48 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Test-Time Adaptation with Zero Temperature for Vision-Language Models.')
 
     # parameters for the TTA method
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--num_views', default=64, type=int, help='number of views for TTA')
     parser.add_argument('-t', '--tuner', type=str, default='ZeroShot', help='tuner to use', choices=ttas.__all__)
     parser.add_argument('--ctx_init', required=True, type=str, help="underscore separated context, such as 'a_photo_of_a' ")
-    parser.add_argument('--num_views', default=64, type=int, help='number of views for TTA')
-    parser.add_argument('--seed', type=int, default=0)
 
     # model parameters
-    parser.add_argument('-m', '--model', type=str, default='clip', help='model to use: clip/vit', choices=['clip'])
     parser.add_argument('-a', '--arch', metavar='ARCH', default='ViT-B/16')
+    parser.add_argument('-m', '--model', type=str, default='clip', help='model to use: clip/vit', choices=['clip'])
+    parser.add_argument('--templates', default=False, action="store_true", help="Use textual templates (+Ensemble in the paper).")
+    parser.add_argument('--maple', default=False, action="store_true", help='Use MaPLe weights. Will load a different pretraining based on the seed.')
     parser.add_argument('--pretrained', type=str, default="openai", help="Pretrained Keyword for the OpenCLIP repo. \
                         Default: \"openai\", will also use OpenAI's implementation of CLIP.")
-    parser.add_argument('--templates', default=False, action="store_true", help="Use textual templates (+Ensemble in the paper).")
     
+    # LoRA arguments
+    parser.add_argument('--alpha', default=1, type=int, help='scaling (see LoRA paper)')
+    parser.add_argument('--r', default=2, type=int, help='the rank of the low-rank matrices')
+    parser.add_argument('--dropout_rate', default=0.25, type=float, help='dropout rate applied before the LoRA module')
+    parser.add_argument('--params', metavar='N', type=str, nargs='+', default=['q', 'k', 'v'], help='list of attention matrices where putting a LoRA') 
+    parser.add_argument('--position', type=str, default='all', choices=['bottom', 'mid', 'up', 'half-up', 'half-bottom', 'all', 'top3'], help='where to put the LoRA modules')
+
+    # Training arguments
+    parser.add_argument('--lr', default=2e-4, type=float)
+    parser.add_argument("--eval", default=1, type=int, choices=[0, 1])
+    parser.add_argument('--n_iters', default=500, type=int)
+    parser.add_argument("--k_shot", default=None, type=int)
+    parser.add_argument('--batch_size', default=32, type=int)
+
     # data parameters
     from data.datautils import ID_to_DIRNAME
-    parser.add_argument('--set_id', type=str, required=True, help='ID of the Test Dataset (case sensitive).', choices=list(ID_to_DIRNAME.keys()))
-    parser.add_argument('--dataset_mode', type=str, default='test', help='which split to use: train/val/test')
     parser.add_argument('--resolution', default=224, type=int, help='CLIP image resolution')
+    parser.add_argument('--dataset_mode', type=str, default='test', help='which split to use: train/val/test')
+    parser.add_argument('--set_id', type=str, required=True, help='ID of the Test Dataset (case sensitive).', choices=list(ID_to_DIRNAME.keys()))
 
     # hardware arguments
     parser.add_argument('--gpu', default=0, type=int, help='GPU id to use.')
-    parser.add_argument('-j', '--workers', default=6, type=int, metavar='N', help='number of data loading workers (default: 8)')
     parser.add_argument('--results_dir', type=str, default='results', help='directory to save results')
+    parser.add_argument('-j', '--workers', default=6, type=int, metavar='N', help='number of data loading workers (default: 8)')
 
     # development arguments
-    parser.add_argument('-p', '--print_freq', default=200, type=int, metavar='N', help='print frequency (default: 10)')
     parser.add_argument('--debug_steps', type=int, default=-1)
-
-    parser.add_argument('--maple', default=False, action="store_true", help='Use MaPLe weights. Will load a different pretraining based on the seed.')
+    parser.add_argument('-p', '--print_freq', default=200, type=int, metavar='N', help='print frequency (default: 10)')
+    
     args = parser.parse_args()
     
     # setup tensor cores 

@@ -29,6 +29,7 @@ INDEX_POSITIONS_VISION = {
         'half-up': [6, 7, 8, 9, 10, 11],
         'half-bottom': [0, 1, 2, 3, 4, 5],
         'all': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]},
+
     'ViT-B/32': {
         'bottom': [0, 1, 2, 3],
         'mid': [4, 5, 6, 7],
@@ -103,12 +104,14 @@ def get_lora_parameters(model, bias='none'):
             raise NotImplementedError
     return params
 
-
 def apply_lora(args, clip_model):
     list_lora_layers = []
-    if args.encoder == 'text' or args.encoder == 'both':
+    if not clip_model.freeze_text:
         indices = INDEX_POSITIONS_TEXT[args.position]
-        text_encoder = clip_model.text_encoder
+        if not clip_model.text_encoder.openclip:
+            text_encoder = clip_model.text_encoder.transformer
+        else:
+            print("Yet to implement")
         for i, block in enumerate(text_encoder.resblocks):
             print(f"Residual Attention Block {i}: {block}")
             if i in indices:
@@ -119,9 +122,12 @@ def apply_lora(args, clip_model):
                         setattr(block, name, new_multi_head_lora)
                         list_lora_layers.append(new_multi_head_lora)
 
-    if args.encoder == 'vision' or args.encoder == 'both':
-        indices = INDEX_POSITIONS_VISION[args.backbone][args.position]
-        vision_encoder = clip_model.image_encoder.transformer
+    if not clip_model.freeze_vision:
+        indices = INDEX_POSITIONS_VISION[clip_model.arch][args.position]
+        if not clip_model.text_encoder.openclip:
+            vision_encoder = clip_model.image_encoder.transformer
+        else:
+            print("Yet to implement")
         for i, block in enumerate(vision_encoder.resblocks):
             print(f"Residual Attention Block {i}: {block}")
             if i in indices:

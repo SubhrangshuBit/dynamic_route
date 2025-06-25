@@ -1,0 +1,175 @@
+import torch
+import pandas as pd
+import torch.nn.functional as F
+from .tools import (Summary, AverageMeter, ProgressMeter, 
+                    accuracy, arg_in_results,)
+
+def create_results_filename(tta_module, args):
+    alg_name = str(tta_module)
+    name = f"{alg_name}_{args.arch.replace('/', '-')}_{args.pretrained}" 
+    if args.maple:
+        name += f"_maple"
+    name += f"_seed{args.seed}"
+    name = name.replace("/", "_")
+    if args.templates:
+        name += f"_templates"
+    return name
+
+
+def augment_results(results, args):
+    results = arg_in_results(results, "seed", args.seed)
+    results = arg_in_results(results, "arch", args.arch)
+    results = arg_in_results(results, "pretrained", args.pretrained)
+    results = arg_in_results(results, "templates", bool(args.templates))
+    results = arg_in_results(results, "maple", bool(args.maple))
+    return results
+
+def train_adapt(train_loader, tta_module, args):
+
+    # initialize meters
+    batch_time = AverageMeter('Time[s]', ':4.3f', Summary.AVERAGE)
+    top1 = AverageMeter('Acc@1[%]', ':4.2f', Summary.AVERAGE)
+    # top5 = AverageMeter('Acc@5[%]', ':4.2f', Summary.AVERAGE)
+    # top10 = AverageMeter('Acc@10[%]', ':4.2f', Summary.AVERAGE)
+    progress = ProgressMeter(
+        num_batches=len(train_loader),
+        meters=[batch_time, 
+                top1, 
+                # top5, 
+                # top10
+                ],
+        prefix='Train: '
+    )
+
+    # training LoRA
+    count_iters = 0
+    scaler = torch.cuda.amp.GradScaler()
+    while count_iters < tta_module.total_iters:
+        acc_train = 0
+        loss_epoch = 0.
+        tot_samples = 0
+        tta_module.train()
+        for i, (images, target) in enumerate(train_loader):
+
+            # enable debug mode
+            if args.debug_steps!=-1 and (i+1) == args.debug_steps:
+                print("Debug mode is on. Quitting early...")
+                break
+
+            # move the data to the GPU
+            target = target.to(args.gpu, non_blocking=True)
+            images = [img.to(args.gpu, non_blocking=True) for img in images]
+            images = torch.cat(images, dim=0)
+
+            # measure tta time with cuda events
+            start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            start_event.record()
+
+            # infer
+            cosine_similarity = tta_module(images)
+
+            # finish measuring time
+            end_event.record()
+            torch.cuda.synchronize()
+
+            # compute loss and metrics
+            loss = F.cross_entropy(cosine_similarity, target)
+            acc1, ex_res = accuracy(cosine_similarity, target, topk=(1,))
+            acc_train += acc1[0] * target.shape[0]
+            loss_epoch += loss.item() * target.shape[0]
+            tot_samples += target.shape[0]
+            
+            # optimizer and backprop step
+            tta_module.optimizer.zero_grad()
+            scaler.scale(loss).backward()
+            scaler.step(tta_module.optimizer)
+            scaler.update()
+            tta_module.scheduler.step()
+
+            # measure elapsed time and display updates
+            batch_time.update(start_event.elapsed_time(end_event)/1000, n=1)
+            
+            count_iters += 1
+            if count_iters == tta_module.total_iters:
+                break
+
+        if count_iters < tta_module.total_iters:
+            acc_train /= tot_samples
+            loss_epoch /= tot_samples
+            current_lr = tta_module.scheduler.get_last_lr()[0]
+            print('Epoch:[{}]/[{}] LR: {:.6f}, Acc: {:.4f}, Loss: {:.4f}'.format(count_iters,
+                                                                                 tta_module.total_iters,
+                                                                                 current_lr, acc_train.item(), loss_epoch))
+
+    # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
+    print("=> Finished training.")            
+    return tta_module.eval()
+
+    
+def test_time_adapt_eval(val_loader, tta_module, args):
+    
+    # initialize meters
+    batch_time = AverageMeter('Time[s]', ':4.3f', Summary.AVERAGE)
+    top1 = AverageMeter('Acc@1[%]', ':4.2f', Summary.AVERAGE)
+    # top5 = AverageMeter('Acc@5[%]', ':4.2f', Summary.AVERAGE)
+    # top10 = AverageMeter('Acc@10[%]', ':4.2f', Summary.AVERAGE)
+    progress = ProgressMeter(
+        num_batches=len(val_loader),
+        meters=[batch_time, 
+                top1, 
+                # top5, 
+                # top10
+                ],
+        prefix='Test: '
+    )
+
+    # reset model and switch to evaluate mode
+    tta_module.eval()
+    # list to store results
+    df = []
+    # iterate through the validation set
+    for i, (images, target) in enumerate(val_loader):
+        
+        # enable debug mode
+        if args.debug_steps!=-1 and (i+1) == args.debug_steps:
+            print("Debug mode is on. Quitting early...")
+            break
+        
+        # move the data to the GPU
+        target = target.to(args.gpu, non_blocking=True)
+        images = [img.to(args.gpu, non_blocking=True) for img in images]
+        images = torch.cat(images, dim=0)
+
+        # tta with zero temp is implemented in the forward pass of the model
+        with torch.cuda.amp.autocast():
+            
+            # measure tta time with cuda events
+            start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            start_event.record()
+
+            # actual tta here
+            output = tta_module(images)
+
+            # finish measuring time
+            end_event.record()
+            torch.cuda.synchronize()
+            
+        # measure accuracy
+        # acc1, acc5, acc10 = accuracy(output, target, topk=(1, ))
+        acc1, ex_res = accuracy(output, target, topk=(1,))
+        top1.update(val=acc1[0], n=1)
+        # top5.update(val=acc5[0], n=1)
+        # top10.update(val=acc10[0], n=1)
+        df.append(ex_res)
+
+        # measure elapsed time and display updates
+        batch_time.update(start_event.elapsed_time(end_event)/1000, n=1)
+        if (i+1) % args.print_freq == 0 or (i+1) == len(val_loader):
+            # print(i+1)
+            progress.display(i+1)
+
+    # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
+    print("=> Finished evaluation.")
+    results_dict = dict(zip([m.name for m in progress.meters], [m.avg for m in progress.meters]))
+    df = pd.DataFrame(df)
+    return df, results_dict

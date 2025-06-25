@@ -55,9 +55,25 @@ class AverageMeter(object):
         self.count += n
         self.avg = self.sum / self.count
 
+    # def __str__(self):
+    #     fmtstr = '{name}: {avg' + self.fmt + '}'
+    #     return fmtstr.format(**self.__dict__)
     def __str__(self):
+        format_dict = {}
+        for key, value in self.__dict__.items():
+            if isinstance(value, torch.Tensor):
+                if value.numel() == 1:
+                    # Single element tensor - convert to scalar
+                    format_dict[key] = value.item()
+                else:
+                    # Multi-element tensor - use string representation
+                    format_dict[key] = str(value)
+            elif isinstance(value, (int, float)):
+                format_dict[key] = value
+            else:
+                format_dict[key] = str(value)
         fmtstr = '{name}: {avg' + self.fmt + '}'
-        return fmtstr.format(**self.__dict__)
+        return fmtstr.format(**format_dict)
     
     def summary(self):
         fmtstr = ''
@@ -111,8 +127,8 @@ def accuracy(output, target, topk=(1,)):
     df_dict = {
         'logits': output.to("cpu").float().numpy(),
         'confidence': conf.item(),
-        'pred_label': pred.item(),
-        'true_label': target.item(),
+        # 'pred_label': pred.item(),
+        # 'true_label': target.item(),
     }
 
     res = []

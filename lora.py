@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 
 from utils import *
-from tqdm import tqdm
+from tqdm.auto import tqdm
 from loralib import layers as lora_layers
 from loralib.utils import mark_only_lora_as_trainable, apply_lora, get_lora_parameters, lora_state_dict, save_lora, load_lora
 
@@ -31,7 +31,7 @@ def run_lora(
     
     VALIDATION = False
     list_lora_layers = apply_lora(args, tta_module)
-    tta_module = tta_module.cuda() 
+    tta_module = tta_module.cuda()
     
     if args.eval_only:
         load_lora(args, list_lora_layers)
@@ -39,9 +39,11 @@ def run_lora(
         print("**** Test accuracy: {:.2f}. ****\n".format(acc_test))
         return
 
-    mark_only_lora_as_trainable(tta_module)
+    # mark the trainable weights
+    mark_only_lora_as_trainable(tta_module, bias="lora_only")
     total_iters = args.n_iters * args.shots
 
+    # optimizer
     optimizer = torch.optim.AdamW(
         get_lora_parameters(tta_module), 
         weight_decay=1e-2,
@@ -51,14 +53,13 @@ def run_lora(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, total_iters, eta_min=1e-6)
     
     # training LoRA
-    scaler = torch.cuda.amp.GradScaler()
     count_iters = 0
-    finish = False
+    scaler = torch.cuda.amp.GradScaler()
     while count_iters < total_iters:
-        tta_module.train()
         acc_train = 0
-        tot_samples = 0
         loss_epoch = 0.
+        tot_samples = 0
+        tta_module.train()
         for i, (images, target) in enumerate(tqdm(data_loader)):
             # move the data to the GPU
             target = target.to(args.gpu, non_blocking=True)
@@ -67,12 +68,14 @@ def run_lora(
 
             # infer
             cosine_similarity = tta_module(images)
+
             # compute loss and metrics
             loss = F.cross_entropy(cosine_similarity, target)
             acc1, ex_res = accuracy(cosine_similarity, target, topk=(1,))
             acc_train += acc1
             loss_epoch += loss.item() * target.shape[0]
             tot_samples += target.shape[0]
+            
             # optimizer and backprop step
             optimizer.zero_grad()
             scaler.scale(loss).backward()
@@ -104,6 +107,3 @@ def run_lora(
     if args.save_path != None:
         save_lora(args, list_lora_layers)
     return
-            
-    
-            
