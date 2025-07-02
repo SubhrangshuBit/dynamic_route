@@ -3,8 +3,8 @@
 # Define arrays for parameters
 set_ids=("dr_regular" "dr_uwf" "fundus" "glaucoma" "bus" "mammo_calc" "mammo_mass")
 dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case_category" "pathology" "pathology")
-architectures=("ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip")
-tuners=("Zero" "ZeroShot")
+architectures=("ViT-B/16") #"ViT-B/32" "biomedclip" "pubmedclip"
+tuners=("Adapt") #"Zero" "ZeroShot" 
 seeds_zero=(0 1 2)
 seeds_zeroshot=(0)
 
@@ -42,7 +42,8 @@ for i in "${!set_ids[@]}"; do
                     --tuner "$tuner" \
                     --seed "$seed" \
                     --pretrained "$pretrained_arg" \
-                    --results_dir "./results/masking/"
+                    --results_dir "./results/" \
+                    --eval 1
             done
         done
     done

@@ -1,11 +1,12 @@
 import os
 import torch
 import torch.nn as nn
+import timm.models.vision_transformer as tvis
 
 from .base import BaseTTAModule
 from clip.custom_clip import get_clip
 from loralib.utils import INDEX_POSITIONS_TEXT, INDEX_POSITIONS_VISION
-from loralib.layers import LoRALayer, PlainMultiheadAttentionLoRA
+from loralib.layers import LoRALayer, PlainMultiheadAttentionLoRA, TiMMViTAttentionLoRA
 
 class Adapt(BaseTTAModule):
     
@@ -19,12 +20,13 @@ class Adapt(BaseTTAModule):
             self.total_iters = kwargs.get("n_iters") * kwargs.get("k_shot")
         self.set_hyperparams(**kwargs)
         self.prepare_model(*args, **kwargs)
-        self.list_of_lora_layers = self.apply_lora()
+        self.apply_lora()
         if not kwargs.get("eval"):
             self.prepare_optimizer(**kwargs)
             self._mark_only_lora_as_trainable()
+            self.print_trainable_parameters()
         else:
-            self.load_lora()
+            self.load_lora(**kwargs)
         print("=> Hyperparameters: {}".format(self.get_hyperparams()))
 
 
@@ -61,11 +63,13 @@ class Adapt(BaseTTAModule):
                 kwargs.get("ctx_init"),
                 cache_text_features=True,
                 use_text_templates=bool(kwargs.get("use_templates")),
-                freeze_text=True,
-                freeze_vision=False,
+                freeze_text=False if kwargs.get("encoder") in ["text", "both"] else True,
+                freeze_vision=False if kwargs.get("encoder") in ["vision", "both"] else True,
                 maple_weights=kwargs.get("maple_weights"),
                 maple_seed=kwargs.get("seed")
             )
+            #FIXME: encoder issue also in save_lora
+            self.encoder = "vision"
         else:
             raise NotImplementedError(f"{kwargs.get('model')} not implemented.")
         print("=> Model created: visual backbone {}".format(self.model.arch))
@@ -113,96 +117,60 @@ class Adapt(BaseTTAModule):
     
 
     def apply_lora(self):
-        list_lora_layers = []
+        self.list_lora_layers = []
         if not self.model.freeze_text:
-            self.encoder = "text"
             indices = INDEX_POSITIONS_TEXT[self.position]
             if not self.model.text_encoder.openclip:
                 text_encoder = self.model.text_encoder.transformer
+                for i, block in enumerate(text_encoder.resblocks):
+                    if i in indices:
+                        for name, submodule in block.named_children():
+                            if isinstance(submodule, nn.MultiheadAttention):
+                                new_multi_head_lora = PlainMultiheadAttentionLoRA(submodule, 
+                                                                                  enable_lora=self.params, 
+                                                                                  r=self.rank, 
+                                                                                  lora_alpha=self.alpha, 
+                                                                                  dropout_rate=self.dropout)
+                                setattr(block, name, new_multi_head_lora)
+                                self.list_lora_layers.append(new_multi_head_lora)
+                    print(f"Residual Attention Block {i}: {block}")
             else:
                 print("Yet to implement")
-            for i, block in enumerate(text_encoder.resblocks):
-                if i in indices:
-                    for name, submodule in block.named_children():
-                        if isinstance(submodule, nn.MultiheadAttention):
-                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
-                                submodule, enable_lora=self.params, r=self.rank, lora_alpha=self.alpha, dropout_rate=self.dropout)
-                            setattr(block, name, new_multi_head_lora)
-                            list_lora_layers.append(new_multi_head_lora)
-                print(f"Residual Attention Block {i}: {block}")
 
         if not self.model.freeze_vision:
-            self.encoder = "vision"
             indices = INDEX_POSITIONS_VISION[self.model.arch][self.position]
             if not self.model.text_encoder.openclip:
                 vision_encoder = self.model.image_encoder.transformer
+                for i, block in enumerate(vision_encoder.resblocks):
+                    if i in indices:
+                        for name, submodule in block.named_children():
+                            if isinstance(submodule, nn.MultiheadAttention):
+                                new_multi_head_lora = PlainMultiheadAttentionLoRA(submodule, 
+                                                                                  enable_lora=self.params, 
+                                                                                  r=self.rank, 
+                                                                                  lora_alpha=self.alpha, 
+                                                                                  dropout_rate=self.dropout)
+                                setattr(block, name, new_multi_head_lora)
+                                self.list_lora_layers.append(new_multi_head_lora)
+                    print(f"Residual Attention Block {i}: {block}")
             else:
-                print("Yet to implement")
-            for i, block in enumerate(vision_encoder.resblocks):
-                if i in indices:
+                vision_encoder = self.model.image_encoder.trunk
+                for i, block in enumerate(vision_encoder.blocks):
                     for name, submodule in block.named_children():
-                        if isinstance(submodule, nn.MultiheadAttention):
-                            new_multi_head_lora = PlainMultiheadAttentionLoRA(
-                                submodule, enable_lora=self.params, r=self.rank, lora_alpha=self.alpha, dropout_rate=self.dropout)
-                            setattr(block, name, new_multi_head_lora)
-                            list_lora_layers.append(new_multi_head_lora)
-                print(f"Residual Attention Block {i}: {block}")
-        return list_lora_layers
+                        if isinstance(submodule, tvis.Attention):
+                            new_attention_lora = TiMMViTAttentionLoRA(submodule, 
+                                                                      enable_lora=self.params, 
+                                                                      r=self.rank, 
+                                                                      lora_alpha=self.alpha,
+                                                                      dropout_rate=self.dropout)
+                            setattr(block, name, new_attention_lora)
+                            self.list_lora_layers.append(new_attention_lora)
+                    print(f"Residual Attention Block {i}: {block}")
+                            
+        return self.list_lora_layers
     
-    def save_lora(self, **kwargs):
-        weights = {}
-        for i, layer in enumerate(self.list_lora_layers):
-            layer_weights = {}
-            if 'q' in self.params:
-                layer_weights['q_proj'] = {
-                    'w_lora_A': layer.q_proj.w_lora_A.data,
-                    'w_lora_B': layer.q_proj.w_lora_B.data
-                }
-            if 'k' in self.params:
-                layer_weights['k_proj'] = {
-                    'w_lora_A': layer.k_proj.w_lora_A.data,
-                    'w_lora_B': layer.k_proj.w_lora_B.data
-                }
-            if 'v' in self.params:
-                layer_weights['v_proj'] = {
-                    'w_lora_A': layer.v_proj.w_lora_A.data,
-                    'w_lora_B': layer.v_proj.w_lora_B.data
-                }
-            if 'o' in self.params:
-                layer_weights['proj'] = {
-                    'w_lora_A': layer.proj.w_lora_A.data,
-                    'w_lora_B': layer.proj.w_lora_B.data
-                }
-
-            weights[f'layer_{i}'] = layer_weights
-
-        metadata = {
-            'r': self.r,
-            'alpha': self.alpha,
-            'encoder': self.encoder,
-            'params': self.params,
-            'position': self.position
-        }
-
-        save_data = {
-            'weights': weights,
-            'metadata': metadata
-        }
-
-        # to manage names like ViT-B/16
-        backbone = self.model.arch.replace('/', '').replace('-', '').lower()
-        save_dir = f'{kwargs.get("results_dir")}/{backbone}/{kwargs.get("set_id")}/{kwargs.get("k_shot")}-shots/seed{kwargs.get("seed")}'
-        os.makedirs(save_dir, exist_ok=True)
-
-        save_path = f'{save_dir}/{backbone}_LoRA.pt'
-        torch.save(save_data, save_path)
-        print(f'LoRA weights saved to {save_path}')
-
     def load_lora(self, **kwargs):
-        #TODO: Based on dataset and model fetch the LoRA checkpoint path
-        # to manage names like ViT-B/16
-        backbone = self.model.arch.replace('/', '').replace('-', '').lower()
-        load_path = f'{kwargs.get("results_dir")}/{backbone}/{kwargs.get("set_id")}/{kwargs.get("k_shot")}-shots/seed{kwargs.get("seed")}/{backbone}_LoRA.pt'
+        load_path = kwargs.get("lora_weights")
 
         if not os.path.exists(load_path):
             raise FileNotFoundError(f'File {load_path} does not exist.')
@@ -263,6 +231,17 @@ class Adapt(BaseTTAModule):
 
     def forward(self, *args, **kwargs):
         return self.inference(*args, **kwargs)
+    
+    def print_trainable_parameters(self):
+        total = 0
+        trainable = 0
+        for name, param in self.named_parameters():
+            num = param.numel()
+            total += num
+            if param.requires_grad:
+                trainable += num
+        percent = 100 * trainable / total if total > 0 else 0
+        print(f"Trainable parameters: {trainable:,} / {total:,} ({percent:.2f}%)")    
     
     def step(self, *args, **kwargs):
         pass

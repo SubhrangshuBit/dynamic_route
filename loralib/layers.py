@@ -73,10 +73,7 @@ class LoRALayer():
     def merge_BA(self, param_name: str):
         lora_name = self.params_with_lora[param_name]
         return self.transpose((eval(f'self.{lora_name}_lora_B') @ eval(f'self.{lora_name}_lora_A')).view(eval(f'self.{param_name}').shape))
-
-    
-   
-    
+ 
     def merge_lora_param(self):
         r"""p_new = p + scaling * B @ A and keep differentiable to A and B"""
         for param_name, lora_name in self.params_with_lora.items():
@@ -395,7 +392,7 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         
         LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
         
-        # Init qkv as a new lora linear layer 
+        # Init qkv as a new lora linear layer
         for item in enable_lora:
             if item == 'q':
                 self.q_proj = LinearLoRA(self.q_proj,
@@ -596,3 +593,219 @@ class MergedLinear(nn.Linear, LoRALayer):
             return result
         else:
             return nn.Linear.forward(self, x, **kwargs)
+
+##############################################
+# ----  LoRA-Enabled TiMM ViT Attention  ----
+##############################################        
+
+class TiMMViTAttentionLoRA(nn.Module, LoRALayer):
+    """
+    LoRA-enabled attention module for TiMM Vision Transformers.
+    """
+    def __init__(
+        self,
+        existing_attention,
+        enable_lora: List[str] = ['q', 'k', 'v', 'proj', 'o'],
+        r: int = 0,
+        lora_alpha: int = 1,
+        dropout_rate: float = 0.,
+        merge_weights: bool = True,
+        **kwargs
+    ):
+        super().__init__()
+        LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
+
+        # Copy all attributes from existing attention
+        self.num_heads = existing_attention.num_heads
+        self.head_dim = existing_attention.head_dim
+        self.scale = existing_attention.scale
+        
+        # Handle different TiMM attention architectures
+        if hasattr(existing_attention, 'qkv'):
+            # Standard ViT with combined QKV projection
+            self._init_from_qkv_attention(existing_attention, enable_lora, r, lora_alpha, dropout_rate, merge_weights)
+        else:
+            # Separate Q, K, V projections
+            self._init_from_separate_qkv_attention(existing_attention, enable_lora, r, lora_alpha, dropout_rate, merge_weights)
+        
+        # Copy other components
+        if hasattr(existing_attention, 'q_norm'):
+            self.q_norm = existing_attention.q_norm
+        if hasattr(existing_attention, 'k_norm'):
+            self.k_norm = existing_attention.k_norm
+        if hasattr(existing_attention, 'attn_drop'):
+            self.attn_drop = existing_attention.attn_drop
+        if hasattr(existing_attention, 'proj_drop'):
+            self.proj_drop = existing_attention.proj_drop
+    
+    def _init_from_qkv_attention(self, existing_attention, enable_lora, r, lora_alpha, dropout_rate, merge_weights):
+        """Initialize from attention with combined QKV projection"""
+        embed_dim = existing_attention.qkv.in_features
+        
+        # Create separate Q, K, V projections from combined QKV
+        self.q_proj = nn.Linear(embed_dim, embed_dim, bias=existing_attention.qkv.bias is not None)
+        self.k_proj = nn.Linear(embed_dim, embed_dim, bias=existing_attention.qkv.bias is not None)
+        self.v_proj = nn.Linear(embed_dim, embed_dim, bias=existing_attention.qkv.bias is not None)
+        self.proj = nn.Linear(embed_dim, embed_dim, bias=existing_attention.proj.bias is not None)
+        
+        # Initialize parameters
+        with torch.no_grad():
+
+            # Extract the existing weights and biases
+            existing_weight = existing_attention.qkv.weight.data
+            existing_bias = existing_attention.qkv.bias.data if existing_attention.qkv.bias is not None else None
+            
+            # Split QKV weights
+            # Initialize q_proj
+            self.q_proj.weight.data.copy_(existing_weight[:embed_dim, :])
+            if existing_bias is not None:
+                self.q_proj.bias.data.copy_(existing_bias[:embed_dim])
+            
+            # Initialize k_proj
+            self.k_proj.weight.data.copy_(existing_weight[embed_dim:2*embed_dim, :])
+            if existing_bias is not None:
+                self.k_proj.bias.data.copy_(existing_bias[embed_dim:2*embed_dim])
+
+            # Initialize v_proj
+            self.v_proj.weight.data.copy_(existing_weight[2*embed_dim:, :])
+            if existing_bias is not None:
+                self.v_proj.bias.data.copy_(existing_bias[2*embed_dim:])
+            
+            # Initialize proj
+            self.proj.weight.data.copy_(existing_attention.proj.weight.data)
+            if self.proj.bias is not None:
+                self.proj.bias.data.copy_(existing_attention.proj.bias.data)
+        
+        self.scaled_dot_product_attention = F.scaled_dot_product_attention
+
+        # Init qkv as a new lora linear layer
+        for item in enable_lora:
+            if item == 'q':
+                self.q_proj = LinearLoRA(self.q_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+            elif item == 'k':
+                self.k_proj = LinearLoRA(self.k_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+            elif item == 'v':
+                self.v_proj = LinearLoRA(self.v_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+            elif item == 'proj' or item == 'o':
+                self.proj = LinearLoRA(self.proj, 
+                                       r=r, 
+                                       lora_alpha=lora_alpha,
+                                       fan_in_fan_out=False, 
+                                       dropout_rate=dropout_rate)
+    
+    def _init_from_separate_qkv_attention(self, existing_attention, enable_lora, r, lora_alpha, dropout_rate, merge_weights):
+        """Initialize from attention with separate Q, K, V projections"""
+        # Copy existing projections
+        self.q_proj = nn.Linear(existing_attention.q_proj.in_features, 
+                                existing_attention.q_proj.out_features,
+                                bias=existing_attention.q_proj.bias is not None)
+        self.k_proj = nn.Linear(existing_attention.k_proj.in_features, 
+                                existing_attention.k_proj.out_features,
+                                bias=existing_attention.k_proj.bias is not None)
+        self.v_proj = nn.Linear(existing_attention.v_proj.in_features, 
+                                existing_attention.v_proj.out_features,
+                                bias=existing_attention.v_proj.bias is not None)
+        self.proj = nn.Linear(existing_attention.proj.in_features, 
+                              existing_attention.proj.out_features,
+                              bias=existing_attention.proj.bias is not None)
+        
+        # Initialize parameters
+        with torch.no_grad():
+            
+            # Initialize q_proj
+            self.q_proj.weight.data.copy_(existing_attention.q_proj.weight.data)
+            if self.q_proj.bias is not None:
+                self.q_proj.bias.data.copy_(existing_attention.q_proj.bias.data)
+            
+            # Initialize k_proj
+            self.k_proj.weight.data.copy_(existing_attention.k_proj.weight.data)
+            if self.k_proj.bias is not None:
+                self.k_proj.bias.data.copy_(existing_attention.k_proj.bias.data)
+            
+            # Initialize v_proj
+            self.v_proj.weight.data.copy_(existing_attention.v_proj.weight.data)
+            if self.v_proj.bias is not None:
+                self.v_proj.bias.data.copy_(existing_attention.v_proj.bias.data)
+
+            # Initialize proj
+            self.proj.weight.data.copy_(existing_attention.proj.weight.data)
+            if self.proj.bias is not None:
+                self.proj.bias.data.copy_(existing_attention.proj.bias.data)
+        
+        # Init qkv as a new lora linear layer
+        for item in enable_lora:
+            if item == 'q':
+                self.q_proj = LinearLoRA(self.q_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+            elif item == 'k':
+                self.k_proj = LinearLoRA(self.k_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+            elif item == 'v':
+                self.v_proj = LinearLoRA(self.v_proj, 
+                                         r=r, 
+                                         lora_alpha=lora_alpha,
+                                         fan_in_fan_out=False, 
+                                         dropout_rate=dropout_rate)
+                
+            elif item == 'proj' or item == 'o':
+                self.proj = LinearLoRA(self.proj, 
+                                       r=r, 
+                                       lora_alpha=lora_alpha,
+                                       fan_in_fan_out=False, 
+                                       dropout_rate=dropout_rate)
+    
+    #FIXME
+    def forward(self, 
+                x: torch.Tensor, 
+                attn_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        B, N, C = x.shape
+        
+        # Compute Q, K, V
+        q = self.q_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        k = self.k_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        v = self.v_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        
+        # Apply normalization if available
+        if hasattr(self, 'q_norm'):
+            q = self.q_norm(q)
+        if hasattr(self, 'k_norm'):
+            k = self.k_norm(k)
+        
+        # Scaled dot-product attention
+        q = q * self.scale
+        attn = q @ k.transpose(-2, -1)
+        
+        if attn_mask is not None:
+            attn = attn + attn_mask
+        
+        attn = attn.softmax(dim=-1)
+        
+        if hasattr(self, 'attn_drop'):
+            attn = self.attn_drop(attn)
+        
+        x = attn @ v
+        x = x.transpose(1, 2).reshape(B, N, C)
+        x = self.proj(x)
+        
+        if hasattr(self, 'proj_drop'):
+            x = self.proj_drop(x)
+        
+        return x

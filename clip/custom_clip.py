@@ -63,9 +63,8 @@ class ClipWrapper(nn.Module):
         self.pretrained = pretrained
         if pretrained == "openai":
             if arch == 'pubmedclip':
-                model_name='ViT-B/32'
-                clip, _, _ = load(model_name, 
-                                  device=device)
+                self.arch = 'ViT-B/32'
+                clip, _, _ = load(self.arch, device=device)
                 self.tokenize_callable = tokenize
                 checkpoint = torch.load("../huggingface/clip/PubMedCLIP_ViT32.pth", weights_only=True)
                 clip.load_state_dict(checkpoint['state_dict'])
@@ -73,8 +72,14 @@ class ClipWrapper(nn.Module):
                 clip, _, _ = load(self.arch, device=device)
                 self.tokenize_callable = tokenize
         else:
-            clip, _, _ = create_model_and_transforms(self.arch, device=device)
-            self.tokenize_callable = get_tokenizer(self.arch)
+            if arch == "biomedclip":
+                model_name = "hf-hub:microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224"
+                if "vit_base_patch16" in model_name:
+                    self.arch="ViT-B/16"
+                else:
+                    raise NotImplementedError(f"Vision backbone in {model_name} not found")
+            clip, _, _ = create_model_and_transforms(model_name, device=device)
+            self.tokenize_callable = get_tokenizer(model_name)
         
         self.name = f"CLIP-{arch}"
         # print("Model arch: \n", clip)
@@ -126,7 +131,6 @@ class ClipWrapper(nn.Module):
                     hard_prompts.append(template.format(cls))
             self.tokenized_descriptions = self.tokenize_callable(hard_prompts).to(self.device)
         else:
-            print("Here")
             class_descriptions = [f"{self.hard_prompt} {name}." for name in classnames]
             print(class_descriptions)
             self.tokenized_descriptions = self.tokenize_callable(class_descriptions).to(self.device)
@@ -186,8 +190,7 @@ class ClipWrapper(nn.Module):
         return logits
 
     def forward(self, image):
-        return self.inference(image)
-
+        return self.inference(image)    
 
 def get_clip(clip_arch, pretrained, device, ctx_init, 
              freeze_text=False, freeze_vision=False, 

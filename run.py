@@ -15,9 +15,12 @@ def main(args):
     torch.use_deterministic_algorithms(True, warn_only=True) # warn_only needed to allow for torch.topk
     cudnn.benchmark = True
 
+    # LoRA: Loading...
+    backbone = args.arch.replace('/', '').replace('-', '').lower()
+    save_dir = f'./experts/{backbone}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}'
+    load_path = f'{save_dir}/{backbone}_LoRA.pt'
+
     # create TTA-ed module
-    if args.arch  == "biomedclip": # reset the huggingface id for biomedclip
-        args.arch = "hf-hub:microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224"
     tta_module = get_tta_module(
         args.tuner,
         **dict(
@@ -35,12 +38,14 @@ def main(args):
             params=args.params,
             k_shot=args.k_shot,
             n_iters=args.n_iters,
+            encoder=args.encoder,
             position=args.position,
             dropout_rate=args.dropout_rate,
             # weights
             maple_weights=args.maple,
             pretrained=args.pretrained,
             use_templates=args.templates,
+            lora_weights= load_path if args.eval else None
             )
         )
     tta_module = tta_module.to(args.gpu)
@@ -188,8 +193,9 @@ if __name__ == '__main__':
     
     # LoRA arguments
     parser.add_argument('--alpha', default=1, type=int, help='scaling (see LoRA paper)')
-    parser.add_argument('--r', default=2, type=int, help='the rank of the low-rank matrices')
-    parser.add_argument('--dropout_rate', default=0.25, type=float, help='dropout rate applied before the LoRA module')
+    parser.add_argument('--r', default=8, type=int, help='the rank of the low-rank matrices')
+    parser.add_argument('--encoder', type=str, choices=['text', 'vision', 'both'], default='vision')
+    parser.add_argument('--dropout_rate', default=0.40, type=float, help='dropout rate applied before the LoRA module')
     parser.add_argument('--params', metavar='N', type=str, nargs='+', default=['q', 'k', 'v'], help='list of attention matrices where putting a LoRA') 
     parser.add_argument('--position', type=str, default='all', choices=['bottom', 'mid', 'up', 'half-up', 'half-bottom', 'all', 'top3'], help='where to put the LoRA modules')
 
@@ -208,7 +214,7 @@ if __name__ == '__main__':
 
     # hardware arguments
     parser.add_argument('--gpu', default=0, type=int, help='GPU id to use.')
-    parser.add_argument('--results_dir', type=str, default='results', help='directory to save results')
+    parser.add_argument('--results_dir', type=str, default='./results', help='directory to save results')
     parser.add_argument('-j', '--workers', default=6, type=int, metavar='N', help='number of data loading workers (default: 8)')
 
     # development arguments

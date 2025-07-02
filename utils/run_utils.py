@@ -1,6 +1,7 @@
 import torch
 import pandas as pd
 import torch.nn.functional as F
+from loralib.utils import save_lora
 from .tools import (Summary, AverageMeter, ProgressMeter, 
                     accuracy, arg_in_results,)
 
@@ -73,7 +74,7 @@ def train_adapt(train_loader, tta_module, args):
             torch.cuda.synchronize()
 
             # compute loss and metrics
-            loss = F.cross_entropy(cosine_similarity, target)
+            loss = F.cross_entropy(cosine_similarity, target.view(-1))
             acc1, ex_res = accuracy(cosine_similarity, target, topk=(1,))
             acc_train += acc1[0] * target.shape[0]
             loss_epoch += loss.item() * target.shape[0]
@@ -102,7 +103,10 @@ def train_adapt(train_loader, tta_module, args):
                                                                                  current_lr, acc_train.item(), loss_epoch))
 
     # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
-    print("=> Finished training.")            
+    print("=> Finished training.")
+    if args.results_dir is not None:
+        print("=> Saving LoRA weights.")
+        save_lora(args, list_lora_layers=tta_module.list_lora_layers)
     return tta_module.eval()
 
     
