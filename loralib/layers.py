@@ -772,40 +772,42 @@ class TiMMViTAttentionLoRA(nn.Module, LoRALayer):
                                        fan_in_fan_out=False, 
                                        dropout_rate=dropout_rate)
     
-    #FIXME
-    def forward(self, 
-                x: torch.Tensor, 
-                attn_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def train(self, mode: bool = True):
+        super().train(mode)
+        #self.lora_train(mode)
+ 
+    def forward_module(self, x: torch.Tensor, attn_mask: Optional[torch.Tensor] = None, is_causal: bool = False):
+        # x: (B, N, C)
         B, N, C = x.shape
-        
-        # Compute Q, K, V
-        q = self.q_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-        k = self.k_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-        v = self.v_proj(x).reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-        
+        q = self.q_proj(x)
+        k = self.k_proj(x)
+        v = self.v_proj(x)
+
+        # Reshape for multi-head
+        q = q.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)  # (B, num_heads, N, head_dim)
+        k = k.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        v = v.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+
         # Apply normalization if available
         if hasattr(self, 'q_norm'):
             q = self.q_norm(q)
         if hasattr(self, 'k_norm'):
             k = self.k_norm(k)
-        
+
         # Scaled dot-product attention
         q = q * self.scale
-        attn = q @ k.transpose(-2, -1)
-        
+        attn = torch.matmul(q, k.transpose(-2, -1))  # (B, num_heads, N, N)
         if attn_mask is not None:
             attn = attn + attn_mask
-        
         attn = attn.softmax(dim=-1)
-        
         if hasattr(self, 'attn_drop'):
             attn = self.attn_drop(attn)
-        
-        x = attn @ v
+        x = torch.matmul(attn, v)  # (B, num_heads, N, head_dim)
         x = x.transpose(1, 2).reshape(B, N, C)
         x = self.proj(x)
-        
         if hasattr(self, 'proj_drop'):
             x = self.proj_drop(x)
-        
         return x
+
+    def forward(self, x: torch.Tensor, attn_mask: Optional[torch.Tensor] = None, is_causal: bool = False):
+        return self.forward_module(x, attn_mask=attn_mask, is_causal=is_causal)

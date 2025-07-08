@@ -1,4 +1,5 @@
 import os
+from random import choice
 import torch
 import argparse
 import torch.utils.data
@@ -7,18 +8,13 @@ import torch.backends.cudnn as cudnn
 from ttas import get_tta_module
 from data import prepare_dataset
 from utils.tools import (display_results, print, seed_everything)
-from utils.run_utils import (create_results_filename, augment_results, train_adapt, test_time_adapt_eval)
+from utils.run_utils import (router, create_results_filename, augment_results, train_adapt, test_time_adapt_eval)
 
 def main(args):
     # reproducibility
     seed_everything(args.seed)
     torch.use_deterministic_algorithms(True, warn_only=True) # warn_only needed to allow for torch.topk
     cudnn.benchmark = True
-
-    # LoRA: Loading...
-    backbone = args.arch.replace('/', '').replace('-', '').lower()
-    save_dir = f'./experts/{backbone}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}'
-    load_path = f'{save_dir}/{backbone}_LoRA.pt'
 
     # create TTA-ed module
     tta_module = get_tta_module(
@@ -45,7 +41,8 @@ def main(args):
             maple_weights=args.maple,
             pretrained=args.pretrained,
             use_templates=args.templates,
-            lora_weights= load_path if args.eval else None
+            lora_weights=router(args) if args.eval else None,
+            routing_strategy=args.routing_strategy,
             )
         )
     tta_module = tta_module.to(args.gpu)
@@ -54,6 +51,9 @@ def main(args):
     set_id = args.set_id
     results = {}
     
+    ##############################################
+    # --------------  Evalution  -----------------
+    ##############################################
     if args.eval:
         print("=> Evaluating on testset [{}]".format(set_id))
 
@@ -100,8 +100,12 @@ def main(args):
         results = augment_results(results, args)
         display_results(results, save_to=output_path)
         # Save Zero-shot results separately
-        if args.seed == 0:
-            df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
+        # if args.seed == 0:
+        #     df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
+    
+    ##############################################
+    # ---------------  Training  -----------------
+    ##############################################    
     else:
         # run training over the dataset
         print("=> Training on trainset [{}]".format(set_id))
@@ -138,7 +142,6 @@ def main(args):
         del train_dataset, train_loader
 
         # test
-        # for set_id, dataset_mode in zip(["dr_uwf", "glaucoma", "fundus", "K"], ["DR_level", "Glaucoma_suspect", "disease_presence", ""]):
         print("=> Evaluating on testset [{}]".format(set_id))
         # create dataset
         test_dataset = prepare_dataset(
@@ -192,10 +195,12 @@ if __name__ == '__main__':
                         Default: \"openai\", will also use OpenAI's implementation of CLIP.")
     
     # LoRA arguments
+    parser.add_argument('--route', default=0, type=int, help='Routing among LoRA experts')
+    parser.add_argument('--routing_strategy', default="uniform", type=str, help='Routing strategy among LoRA experts')
     parser.add_argument('--alpha', default=1, type=int, help='scaling (see LoRA paper)')
     parser.add_argument('--r', default=8, type=int, help='the rank of the low-rank matrices')
     parser.add_argument('--encoder', type=str, choices=['text', 'vision', 'both'], default='vision')
-    parser.add_argument('--dropout_rate', default=0.40, type=float, help='dropout rate applied before the LoRA module')
+    parser.add_argument('--dropout_rate', default=0.5, type=float, help='dropout rate applied before the LoRA module')
     parser.add_argument('--params', metavar='N', type=str, nargs='+', default=['q', 'k', 'v'], help='list of attention matrices where putting a LoRA') 
     parser.add_argument('--position', type=str, default='all', choices=['bottom', 'mid', 'up', 'half-up', 'half-bottom', 'all', 'top3'], help='where to put the LoRA modules')
 
@@ -219,7 +224,7 @@ if __name__ == '__main__':
 
     # development arguments
     parser.add_argument('--debug_steps', type=int, default=-1)
-    parser.add_argument('-p', '--print_freq', default=200, type=int, metavar='N', help='print frequency (default: 10)')
+    parser.add_argument('-p', '--print_freq', default=10, type=int, metavar='N', help='print frequency (default: 10)')
     
     args = parser.parse_args()
     

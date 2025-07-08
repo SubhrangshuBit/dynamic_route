@@ -1,9 +1,26 @@
 import torch
 import pandas as pd
 import torch.nn.functional as F
+from pathlib import Path
+from data import prepare_dataset
 from loralib.utils import save_lora
 from .tools import (Summary, AverageMeter, ProgressMeter, 
                     accuracy, arg_in_results,)
+
+def router(args):
+    experts = []
+    backbone = args.arch.replace('/', '').replace('-', '').lower()
+    save_dir = f'./experts/{backbone}/'
+    load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
+    
+    # LoRA: Loading...
+    if args.route:
+        experts_dir = Path(save_dir)
+        experts = [str(expert_file) for expert_file in experts_dir.glob(f"*/*/{args.k_shot}shots/seed{args.seed}/*_LoRA.pt") \
+                   if args.set_id not in str(expert_file)]
+    else:
+        experts.append(load_path)
+    return experts
 
 def create_results_filename(tta_module, args):
     alg_name = str(tta_module)
@@ -26,22 +43,6 @@ def augment_results(results, args):
     return results
 
 def train_adapt(train_loader, tta_module, args):
-
-    # initialize meters
-    batch_time = AverageMeter('Time[s]', ':4.3f', Summary.AVERAGE)
-    top1 = AverageMeter('Acc@1[%]', ':4.2f', Summary.AVERAGE)
-    # top5 = AverageMeter('Acc@5[%]', ':4.2f', Summary.AVERAGE)
-    # top10 = AverageMeter('Acc@10[%]', ':4.2f', Summary.AVERAGE)
-    progress = ProgressMeter(
-        num_batches=len(train_loader),
-        meters=[batch_time, 
-                top1, 
-                # top5, 
-                # top10
-                ],
-        prefix='Train: '
-    )
-
     # training LoRA
     count_iters = 0
     scaler = torch.cuda.amp.GradScaler()
@@ -66,8 +67,9 @@ def train_adapt(train_loader, tta_module, args):
             start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
             start_event.record()
 
-            # infer
-            cosine_similarity = tta_module(images)
+            # infer (no torch.no_grad, allow gradients for both vision and text)
+            with torch.cuda.amp.autocast():
+                cosine_similarity = tta_module(images)
 
             # finish measuring time
             end_event.record()
@@ -82,14 +84,11 @@ def train_adapt(train_loader, tta_module, args):
             
             # optimizer and backprop step
             tta_module.optimizer.zero_grad()
-            scaler.scale(loss).backward()
+            scaler.scale(loss).backward(retain_graph=True)
             scaler.step(tta_module.optimizer)
             scaler.update()
             tta_module.scheduler.step()
 
-            # measure elapsed time and display updates
-            batch_time.update(start_event.elapsed_time(end_event)/1000, n=1)
-            
             count_iters += 1
             if count_iters == tta_module.total_iters:
                 break
@@ -169,7 +168,6 @@ def test_time_adapt_eval(val_loader, tta_module, args):
         # measure elapsed time and display updates
         batch_time.update(start_event.elapsed_time(end_event)/1000, n=1)
         if (i+1) % args.print_freq == 0 or (i+1) == len(val_loader):
-            # print(i+1)
             progress.display(i+1)
 
     # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks

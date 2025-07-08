@@ -12,7 +12,7 @@ class TextEncoder(nn.Module):
         super().__init__()
         self.openclip = openclip
         if self.openclip: # Specifically for HFTextEncoder for BioMedCLIP/PubMedBERT [ref: https://github.com/HealthX-Lab/BiomedCoOp/blob/main/trainers/CoOp/coop_biomedclip.py]
-            self.model = clip_model
+            self.model = clip_model #FIXME
             self.dtype = self.model.text.transformer.dtype
         else:
             self.transformer = clip_model.transformer
