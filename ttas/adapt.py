@@ -5,8 +5,8 @@ import timm.models.vision_transformer as tvis
 
 from .base import BaseTTAModule
 from clip.custom_clip import get_clip
+from loralib.lora_moe import MultiLoRALayer, Router
 from loralib.utils import INDEX_POSITIONS_TEXT, INDEX_POSITIONS_VISION
-from loralib.lora_moe import Router, MultiLoRALayer
 from loralib.layers import LoRALayer, PlainMultiheadAttentionLoRA, TiMMViTAttentionLoRA
 
 class Adapt(BaseTTAModule):
@@ -19,6 +19,7 @@ class Adapt(BaseTTAModule):
         self.prepare_model(*args, **kwargs)
         self.apply_lora()
         if not kwargs.get("eval"):
+            self.load_lora(**kwargs)
             self.prepare_optimizer(**kwargs)
             self._mark_only_lora_as_trainable()
             self.print_trainable_parameters()
@@ -29,15 +30,15 @@ class Adapt(BaseTTAModule):
 
     def set_hyperparams(self, **kwargs):
         # data
-        self.num_views=64
-        self.gamma=0.3
+        self.num_views: int=64
+        self.gamma: float=0.3
         # LoRA
-        self.position = kwargs.get("position")
-        self.params = kwargs.get("params")
-        self.rank = kwargs.get("r")
-        self.alpha = kwargs.get("alpha")
-        self.dropout = kwargs.get("dropout_rate")
-        self.strategy = kwargs.get("routing_strategy")
+        self.position: str = kwargs.get("position", "")
+        self.params: list[str] = kwargs.get("params", [])
+        self.rank: int = kwargs.get("r", 0)
+        self.alpha: int = kwargs.get("alpha", 0)
+        self.dropout: float = kwargs.get("dropout_rate", 0.0)
+        self.strategy: str = kwargs.get("routing_strategy", "")
 
 
     def get_hyperparams(self):
@@ -65,7 +66,7 @@ class Adapt(BaseTTAModule):
                 freeze_text=False if kwargs.get("encoder") in ["text", "both"] else True,
                 freeze_vision=False if kwargs.get("encoder") in ["vision", "both"] else True,
                 maple_weights=kwargs.get("maple_weights"),
-                maple_seed=kwargs.get("seed")
+                maple_seed=kwargs.get("seed", 0)
             )
             #FIXME: encoder issue also in save_lora
             self.encoder = kwargs.get("encoder")
@@ -117,6 +118,7 @@ class Adapt(BaseTTAModule):
 
     def apply_lora(self):
         self.list_lora_layers = []
+        self.multi_lora_layer_map = {}
         if self.encoder in ["text", "both"]:
             indices = INDEX_POSITIONS_TEXT[self.position]
             if not self.model.text_encoder.openclip:
@@ -125,13 +127,7 @@ class Adapt(BaseTTAModule):
                     if i in indices:
                         for name, submodule in block.named_children():
                             if isinstance(submodule, nn.MultiheadAttention):
-                                new_multi_head_lora = PlainMultiheadAttentionLoRA(submodule, 
-                                                                                  enable_lora=self.params, 
-                                                                                  r=self.rank, 
-                                                                                  lora_alpha=self.alpha, 
-                                                                                  dropout_rate=self.dropout)
-                                setattr(block, name, new_multi_head_lora)
-                                self.list_lora_layers.append((block, name, submodule, new_multi_head_lora))
+                                self.list_lora_layers.append((block, name, submodule, None))
             else:
                 print("Yet to implement")
 
@@ -139,45 +135,51 @@ class Adapt(BaseTTAModule):
             indices = INDEX_POSITIONS_VISION[self.model.arch][self.position]
             if not self.model.text_encoder.openclip:
                 vision_encoder = self.model.image_encoder.transformer
-                for i, block in enumerate(vision_encoder.resblocks):
+                for i, block in enumerate(vision_encoder.resblocks):  # type: ignore
                     if i in indices:
                         for name, submodule in block.named_children():
                             if isinstance(submodule, nn.MultiheadAttention):
-                                new_multi_head_lora = PlainMultiheadAttentionLoRA(submodule, 
-                                                                                  enable_lora=self.params, 
-                                                                                  r=self.rank, 
-                                                                                  lora_alpha=self.alpha, 
-                                                                                  dropout_rate=self.dropout
-                                                                                  )
-                                setattr(block, name, new_multi_head_lora)
-                                self.list_lora_layers.append((block, name, submodule, new_multi_head_lora))
+                                self.list_lora_layers.append((block, name, submodule, None))
             else:
                 vision_encoder = self.model.image_encoder.trunk
                 for i, block in enumerate(vision_encoder.blocks):
                     for name, submodule in block.named_children():
                         if isinstance(submodule, tvis.Attention):
-                            new_attention_lora = TiMMViTAttentionLoRA(submodule, 
-                                                                      enable_lora=self.params, 
-                                                                      r=self.rank, 
-                                                                      lora_alpha=self.alpha,
-                                                                      dropout_rate=self.dropout)
-                            setattr(block, name, new_attention_lora)
-                            self.list_lora_layers.append((block, name, submodule, new_multi_head_lora))
-                            
+                            self.list_lora_layers.append((block, name, submodule, None))
         return self.list_lora_layers
     
     def load_lora(self, **kwargs):
         load_paths = kwargs.get("lora_weights")
+        if not load_paths:  # None or empty: train from scratch
+            self.use_multi_lora = False
+            for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
+                if isinstance(submodule, tvis.Attention):
+                    lora_mod = TiMMViTAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
+                elif isinstance(submodule, nn.MultiheadAttention):
+                    lora_mod = PlainMultiheadAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
+                setattr(block, name, lora_mod)
+                self.list_lora_layers[i] = (block, name, submodule, lora_mod)
+            print("Initialized single LoRA expert per attention layer (training from scratch).")
+            return
         assert load_paths is not None and len(load_paths) > 0, "No LoRA weight files provided."
-        
-        self.lora_modules = [] # store the different lora modules
+        self.lora_modules = [] # store the different lora modules (per expert)
         for load_path in load_paths:
             if not os.path.exists(load_path):
                 print(f'File {load_path} does not exist.')
                 continue
-            loaded_data = torch.load(load_path, 
-                                     map_location=torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-                                     )
+            loaded_data = torch.load(load_path, map_location=torch.device(kwargs.get("gpu") or "cpu"))
             metadata = loaded_data['metadata']
             if metadata['r'] != self.rank:
                 raise ValueError(f"r mismatch: expected {self.rank}, found {metadata['r']}")
@@ -189,65 +191,64 @@ class Adapt(BaseTTAModule):
                 raise ValueError(f"Params mismatch: expected {self.params}, found {metadata['params']}")
             if metadata['position'] != self.position:
                 raise ValueError(f"Position mismatch: expected {self.position}, found {metadata['position']}")            
-            
             weights = loaded_data['weights']
-            # Store the weights for each LoRA module
             self.lora_modules.append(weights)
             print(f'Loaded LoRA weights from {load_path}')
-        if not os.path.exists(load_path):
-            raise FileNotFoundError(f'File {load_path} does not exist.')
+        if not os.path.exists(load_paths[0]):
+            raise FileNotFoundError(f'File {load_paths[0]} does not exist.')
 
-        if len(self.lora_modules) == 1:
-            self._set_lora_weights(self.lora_modules[0])
-            print("Loaded weights into single-LoRA layers.")
+        # Determine if we are in single-LoRA or multi-LoRA mode
+        self.use_multi_lora = len(self.lora_modules) > 1
+
+        if not self.use_multi_lora:
+            # Single-LoRA: use PlainMultiheadAttentionLoRA as before
+            for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
+                lora_mod = PlainMultiheadAttentionLoRA(submodule,
+                    enable_lora=self.params,
+                    r=self.rank,
+                    lora_alpha=self.alpha,
+                    dropout_rate=self.dropout)
+                # Load weights for this layer
+                for param_name in ['q_proj', 'k_proj', 'v_proj', 'proj']:
+                    if param_name in self.lora_modules[0].get(f'layer_{i}', {}):
+                        for wname in ['w_lora_A', 'w_lora_B']:
+                            w = self.lora_modules[0][f'layer_{i}'][param_name][wname]
+                            getattr(getattr(lora_mod, param_name), wname).data.copy_(w)
+                setattr(block, name, lora_mod)
+                self.list_lora_layers[i] = (block, name, submodule, lora_mod)
+            print("Loaded single LoRA expert per attention layer (single-LoRA mode).")
         else:
-            #FIXME Set lora_score algorithms
-            self._set_combined_lora_weights(k=3)
-        
-    def _set_lora_weights(self, weights):
-        for i, (block, name, submodule, layer) in enumerate(self.list_lora_layers):
-            for param_name in ['q_proj', 'k_proj', 'v_proj', 'proj']:
-                if param_name in weights.get(f'layer_{i}', {}):
-                    for wname in ['w_lora_A', 'w_lora_B']:
-                        w = weights[f'layer_{i}'][param_name][wname]
-                        getattr(getattr(layer, param_name), wname).data.copy_(w)
-            
-    def _set_combined_lora_weights(self, k=15):
-        """
-        Combine the top-k LoRA modules (by score) and set the combined weights.
-        lora_scores: list of floats, same length as lora_modules
-        """
-        num_experts = len(self.lora_modules)
-        
-        # MoE: replace with MultiLoRALayer
-        self.moe_layers = []
-        router = Router(num_experts=num_experts, strategy=self.strategy, k=k, hidden_size=768)  # adjust hidden_size as needed
-        for idx, (block, name, submodule, layer) in enumerate(self.list_lora_layers):
-            lora_experts = []
-            for expert_idx in range(num_experts):
-                expert = PlainMultiheadAttentionLoRA(submodule, enable_lora=self.params, r=self.rank, lora_alpha=self.alpha, dropout_rate=self.dropout)
-                weights = self.lora_modules[expert_idx]
-                if f'layer_{idx}' in weights:
+            # Multi-LoRA: use MultiLoRALayer with Router
+            for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
+                lora_experts = []
+                for expert_idx, expert_weights in enumerate(self.lora_modules):
+                    lora_mod = PlainMultiheadAttentionLoRA(submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout)
                     for param_name in ['q_proj', 'k_proj', 'v_proj', 'proj']:
-                        if param_name in weights[f'layer_{idx}']:
+                        if param_name in expert_weights.get(f'layer_{i}', {}):
                             for wname in ['w_lora_A', 'w_lora_B']:
-                                w = weights[f'layer_{idx}'][param_name][wname]
-                                getattr(getattr(expert, param_name), wname).data.copy_(w)
-                lora_experts.append(expert)
-            moe_layer = MultiLoRALayer(submodule, lora_experts, router)
-            setattr(block, name, moe_layer)
-            self.moe_layers.append(moe_layer)
-        print(f"Replaced {len(self.moe_layers)} attention blocks with MultiLoRALayer (MoE) using {num_experts} experts.")
-
+                                w = expert_weights[f'layer_{i}'][param_name][wname]
+                                getattr(getattr(lora_mod, param_name), wname).data.copy_(w)
+                    lora_experts.append(lora_mod)
+                router = Router(num_experts=len(lora_experts), strategy='ot', k=10, hidden_size=submodule.embed_dim)
+                multi_lora_layer = MultiLoRALayer(submodule, lora_experts, router, **kwargs)
+                setattr(block, name, multi_lora_layer)
+                self.list_lora_layers[i] = (block, name, submodule, multi_lora_layer)
+                self.multi_lora_layer_map[(block, name)] = multi_lora_layer
+            print("Loaded and routed multiple LoRA experts per attention layer (multi-LoRA Arrow mode).")
+        
     def prepare_optimizer(self, **kwargs):
         # optimizer
-        self.optimizer = torch.optim.AdamW(
+        self.optimizer = torch.optim.AdamW(  # type: ignore
             self.get_lora_parameters(bias="lora_only"),
             weight_decay=1e-1,
             betas=(0.9, 0.999), 
-            lr=kwargs.get("lr")
+            lr=kwargs.get("lr", 1e-4)
         )
-        self.scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(self.optimizer, self.total_iters, eta_min=1e-6)
+        self.scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(self.optimizer, self.total_iters or 100, eta_min=0)
 
     def forward(self, *args, **kwargs):
         return self.inference(*args, **kwargs)

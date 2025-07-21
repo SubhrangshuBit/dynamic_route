@@ -99,7 +99,7 @@ def train_adapt(train_loader, tta_module, args):
             current_lr = tta_module.scheduler.get_last_lr()[0]
             print('Epoch:[{}]/[{}] LR: {:.6f}, Acc: {:.4f}, Loss: {:.4f}'.format(count_iters,
                                                                                  tta_module.total_iters,
-                                                                                 current_lr, acc_train.item(), loss_epoch))
+                                                                                 current_lr, acc_train, loss_epoch))
 
     # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
     print("=> Finished training.")

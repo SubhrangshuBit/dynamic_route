@@ -26,7 +26,7 @@ def set_param(curr_mod, name, param=None, mode='update'):
                 p = getattr(curr_mod, name)
                 return p
 
-class LoRALayer():
+class LoRALayer(nn.Module):
     def __init__(
         self, 
         r: int, 
@@ -34,6 +34,7 @@ class LoRALayer():
         fan_in_fan_out: bool = False,
         dropout_rate:float = 0,
     ):
+        super(nn.Module, self).__init__()
         self.r = r
         self.lora_alpha = lora_alpha
         self.dropout_rate = dropout_rate
@@ -146,7 +147,7 @@ class Embedding(nn.Embedding, LoRALayer):
         else:
             return nn.Embedding.forward(self, x, **kwargs)
 
-class LinearLoRA(nn.Linear, LoRALayer):
+class LinearLoRA(LoRALayer, nn.Linear):
     # LoRA implemented in a Linear layer
     def __init__(
         self, 
@@ -157,12 +158,9 @@ class LinearLoRA(nn.Linear, LoRALayer):
         dropout_rate = 0.,
         **kwargs
     ):
-        super().__init__(
-            in_features=existing_linear.in_features, 
-            out_features=existing_linear.out_features)
-        
+        nn.Linear.__init__(self, existing_linear.in_features, existing_linear.out_features)
         self.load_state_dict(existing_linear.state_dict())
-        LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, fan_in_fan_out=fan_in_fan_out)
+        LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, fan_in_fan_out=fan_in_fan_out, dropout_rate=dropout_rate)
 
         # Actual trainable parameters
         self.params_with_lora = {'weight': 'w'}
@@ -390,34 +388,34 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         self.scaled_dot_product_attention = F.scaled_dot_product_attention
         
         
-        LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
+        # LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
         
         # Init qkv as a new lora linear layer
         for item in enable_lora:
             if item == 'q':
-                self.q_proj = LinearLoRA(self.q_proj,
+                self.q_proj = LinearLoRA(existing_linear=self.q_proj,
                                          r=r,
                                          lora_alpha=lora_alpha,
                                          fan_in_fan_out=False,
                                          dropout_rate = dropout_rate)
             elif item == 'k':
-                self.k_proj = LinearLoRA(self.k_proj,
+                self.k_proj = LinearLoRA(existing_linear=self.k_proj,
                                          r=r,
                                          lora_alpha=lora_alpha,
                                          fan_in_fan_out=False,
                                          dropout_rate = dropout_rate)
             elif item == 'v':
-                self.v_proj = LinearLoRA(self.v_proj,
+                self.v_proj = LinearLoRA(existing_linear=self.v_proj,
                                          r=r,
                                          lora_alpha=lora_alpha,
                                          fan_in_fan_out=False,
                                          dropout_rate = dropout_rate)
             elif item == 'o':
-                self.proj = LinearLoRA(self.proj,
-                                         r=r,
-                                         lora_alpha=lora_alpha,
-                                         fan_in_fan_out=False,
-                                         dropout_rate = dropout_rate)
+                self.proj = LinearLoRA(existing_linear=self.proj,
+                                        r=r,
+                                        lora_alpha=lora_alpha,
+                                        fan_in_fan_out=False,
+                                        dropout_rate = dropout_rate)
         
     def forward_module(
             self,
@@ -598,7 +596,7 @@ class MergedLinear(nn.Linear, LoRALayer):
 # ----  LoRA-Enabled TiMM ViT Attention  ----
 ##############################################        
 
-class TiMMViTAttentionLoRA(nn.Module, LoRALayer):
+class TiMMViTAttentionLoRA(nn.Module): #, LoRALayer
     """
     LoRA-enabled attention module for TiMM Vision Transformers.
     """
@@ -613,7 +611,7 @@ class TiMMViTAttentionLoRA(nn.Module, LoRALayer):
         **kwargs
     ):
         super().__init__()
-        LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
+        # LoRALayer.__init__(self, r=r, lora_alpha=lora_alpha, dropout_rate=dropout_rate)
 
         # Copy all attributes from existing attention
         self.num_heads = existing_attention.num_heads
