@@ -2,7 +2,6 @@ import torch
 import pandas as pd
 import torch.nn.functional as F
 from pathlib import Path
-from data import prepare_dataset
 from loralib.utils import save_lora
 from .tools import (Summary, AverageMeter, ProgressMeter, 
                     accuracy, arg_in_results,)
@@ -24,10 +23,11 @@ def router(args):
 
 def create_results_filename(tta_module, args):
     alg_name = str(tta_module)
-    name = f"{alg_name}_{args.arch.replace('/', '-')}_{args.pretrained}" 
+    name = f"{alg_name.lower()}_{args.arch.lower().replace('/', '-')}_{args.pretrained}" 
     if args.maple:
         name += f"_maple"
     name += f"_seed{args.seed}"
+    name += f"_nviews{args.num_views}"
     name = name.replace("/", "_")
     if args.templates:
         name += f"_templates"

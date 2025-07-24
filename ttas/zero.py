@@ -20,8 +20,8 @@ class Zero(BaseTTAModule):
     def set_hyperparams(self, **kwargs):
         # leaving this as a setter so you can change the hyperparams
         # with kwargs if you want
-        self.num_views = 64
-        self.gamma = 0.3
+        self.num_views: int=kwargs.get("num_views", 64)
+        self.gamma: float=0.3
 
     def get_hyperparams(self):
         return {

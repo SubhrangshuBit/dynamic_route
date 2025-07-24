@@ -3,6 +3,7 @@ import torch
 import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
+import timm.models.vision_transformer as tvis
 from typing import List, Optional
 
 class Router(nn.Module):
@@ -12,7 +13,7 @@ class Router(nn.Module):
     def __init__(self, 
                  num_experts: int, 
                  strategy: str = 'arrow', 
-                 k: int = 1, 
+                 k: int = 3, 
                  hidden_size: int = 768
             ) -> None:
         super().__init__()
@@ -48,7 +49,6 @@ class Router(nn.Module):
             
             # First right singular vector
             v1 = v[:, 0]  # (out,)
-            
             # Project v1 to hidden_dim if needed (pad or truncate)
             if v1.shape[0] != self.hidden_size:
                 if v1.shape[0] < self.hidden_size:
@@ -78,18 +78,19 @@ class Router(nn.Module):
             return probs
         elif self.strategy == "ot":
             import ot
-            # x: (batch, seq_len, hidden_dim), self.W: (num_experts, hidden_dim)
+            # x: (batch, seq_len, hidden_dim), self.V: (num_experts, hidden_dim, hidden_dim)
             batch, seq_len, hidden_dim = x.shape
-            tokens = x.reshape(-1, hidden_dim).detach().cpu().numpy()  # (batch*seq_len, hidden_dim)
-            experts = self.W.detach().cpu().numpy()  # (num_experts, hidden_dim)
+            tokens = x.detach().cpu().numpy().squeeze()  # (batch, seq_len, hidden_dim)
+            experts = self.V.detach().cpu().numpy()  # (num_experts, hidden_dim, hidden_dim)
+            # Uniform weights
             a = np.ones(tokens.shape[0]) / tokens.shape[0]
-            b_weights = np.ones(self.num_experts) / self.num_experts
+            e = np.ones(experts.shape[1]) / experts.shape[1]
             # Compute pairwise distances between all tokens and all experts
-            # This uses Euclidean distance, but you can use ot.dist for other metrics
-            dists = ot.dist(tokens, experts, metric='cosine')  # (batch*seq_len, num_experts)
+            wass = np.stack([ot.sliced_wasserstein_distance(tokens, expert, a, e) for expert in experts], axis=-1)  # (batch, seq_len, num_experts)
+            print(wass.shape)
             # For each token, compute Wasserstein distance to each expert (vectorized)
             # Use negative distances as logits
-            logits = -torch.tensor(dists, device=x.device, dtype=x.dtype)  # (batch*seq_len, num_experts)
+            logits = -torch.tensor(wass, device=x.device, dtype=x.dtype)  # (batch, seq_len, num_experts)
             # Softmax over experts for each token
             probs = torch.softmax(logits, dim=-1)
             probs = probs.view(batch, seq_len, self.num_experts)
@@ -102,8 +103,15 @@ class Router(nn.Module):
                                device=x.device, 
                                dtype=x.dtype
                             )
-            # print(probs)
             return probs
+        elif self.strategy.lower() == "zeroshot":
+            batch, seq_len, hidden_dim = x.shape
+            probs = torch.zeros((batch, seq_len, self.num_experts),
+                               device=x.device, 
+                               dtype=x.dtype
+                            )
+            return probs
+
         else:
             raise ValueError(f"Unknown routing strategy: {self.strategy}")
 
@@ -122,7 +130,12 @@ class MultiLoRALayer(nn.Module):
         self.base_layer = base_layer
         self.head_dim = self.base_layer.head_dim
         self.num_heads = self.base_layer.num_heads
-        self.batch_first = self.base_layer.batch_first
+        if isinstance(base_layer, nn.MultiheadAttention):
+            self.batch_first = self.base_layer.batch_first
+        elif isinstance(base_layer, tvis.Attention):
+            self.batch_first = True
+        else:
+            raise ValueError("Not implemented")
         self.enabled_lora_modules = kwargs.get("params", [])
         
         # Expert modules
@@ -131,7 +144,8 @@ class MultiLoRALayer(nn.Module):
         
         # Routing function
         self.router = router
-        self.router.set_arrow_weights(self.lora_experts)
+        if self.router.strategy == "arrow":
+            self.router.set_arrow_weights(self.lora_experts)
         
         # Ensure q_proj, k_proj, v_proj, proj are available and initialized as in base layer
         # If not present, create and initialize from base_layer
@@ -230,7 +244,6 @@ class MultiLoRALayer(nn.Module):
         # Routing mask
         routing_mask = self.router(query.transpose(0, 1))  # (batch, seq_len, num_experts)
         routing_mask = routing_mask.transpose(0, 1)  # (seq_len, batch, num_experts)
-        # routing_mask = torch.zeros_like(routing_mask)
 
         # Merge LoRA weights based on routing
         def merge_proj(proj_name, x):
@@ -245,6 +258,7 @@ class MultiLoRALayer(nn.Module):
             dynamic_As = (weights * scaling * lora_As.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, r, out_dim)
             dynamic_Bs = (weights * scaling * lora_Bs.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, out_dim, r)
             dynamic_AB = torch.matmul(dynamic_Bs, dynamic_As).transpose(-1, -2)  # (seq_len, batch, out_dim, out_dim)
+            # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
             orig_output = eval(f"self.base_layer.{proj_name}").forward(x)
             x_proj = torch.einsum('sbo,sboh->sbh', x, dynamic_AB)  # (seq_len, batch, out_dim)
             return orig_output + x_proj
@@ -324,30 +338,3 @@ class MultiLoRALayer(nn.Module):
                 **kwargs
             ):
         return self.forward_module(query, key, value, **kwargs)
-
-# --- TEST: Check if routing_mask all zeros gives base layer output ---
-def test_multilora_routing_mask_zero():
-    import torch
-    from pathlib import Path
-    torch.manual_seed(42)
-    # Dummy base layer
-    mha = nn.MultiheadAttention(embed_dim=8, num_heads=2, batch_first=True)
-    # Dummy LoRA experts (same as base)
-    SEED = 0
-    arch = "ViT-B/16"
-    dataset_mode = "DR_level"
-    expert_dir = Path("./experts/{}".format(arch.replace("-", "").replace("/", "").lower()))
-    lora_experts = [str(expert_file) for expert_file in expert_dir.glob(f"*/*/Noneshots/seed{SEED}/*_LoRA.pt")]
-    router = Router(num_experts=2, strategy='uniform', hidden_size=8)
-    mlora = MultiLoRALayer(mha, lora_experts, router, params=['q', 'k', 'v', 'o'])
-    # Patch router to always return zeros
-    mlora.router = lambda x: torch.zeros(x.shape[0], x.shape[1], 2)
-    x = torch.randn(3, 5, 8)  # (batch, seq, embed_dim)
-    out1, _ = mlora.forward_module(x.transpose(0, 1), x.transpose(0, 1), x.transpose(0, 1))
-    out2, _ = mha(x.transpose(0, 1), x.transpose(0, 1), x.transpose(0, 1))
-    assert torch.allclose(out1, out2, atol=1e-5), "Outputs do not match when routing_mask is all zero!"
-    print("Test passed: MultiLoRALayer with all-zero routing_mask matches base layer output.")
-
-
-if __name__ == "__main__":
-    test_multilora_routing_mask_zero()

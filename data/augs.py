@@ -151,7 +151,7 @@ def get_transforms(tta_module, set_id, resolution, num_views=64):
         data_transform = MultiViewCropAndFlip(
             base_transform, preprocess,
             crop_resolution=resolution,
-            n_views=0 # not required for training LoRA modules since we handle (img/aug_img,lab)
+            n_views=num_views-1 # not required for training LoRA modules since we handle (img/aug_img,lab)
         )
     
     elif tta_module.name.lower() == "zeroshot":

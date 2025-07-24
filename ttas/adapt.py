@@ -3,8 +3,9 @@ import torch
 import torch.nn as nn
 import timm.models.vision_transformer as tvis
 
-from .base import BaseTTAModule
+from utils.tools import greedy_break
 from clip.custom_clip import get_clip
+from .base import BaseTTAModule, confidence_filter
 from loralib.lora_moe import MultiLoRALayer, Router
 from loralib.utils import INDEX_POSITIONS_TEXT, INDEX_POSITIONS_VISION
 from loralib.layers import LoRALayer, PlainMultiheadAttentionLoRA, TiMMViTAttentionLoRA
@@ -18,19 +19,18 @@ class Adapt(BaseTTAModule):
         self.set_hyperparams(**kwargs)
         self.prepare_model(*args, **kwargs)
         self.apply_lora()
+        self.load_lora(**kwargs)
         if not kwargs.get("eval"):
             self.load_lora(**kwargs)
             self.prepare_optimizer(**kwargs)
             self._mark_only_lora_as_trainable()
             self.print_trainable_parameters()
-        else:
-            self.load_lora(**kwargs)
         print("=> Hyperparameters: {}".format(self.get_hyperparams()))
 
 
     def set_hyperparams(self, **kwargs):
         # data
-        self.num_views: int=64
+        self.num_views: int=kwargs.get("num_views", 64)
         self.gamma: float=0.3
         # LoRA
         self.position: str = kwargs.get("position", "")
@@ -203,11 +203,24 @@ class Adapt(BaseTTAModule):
         if not self.use_multi_lora:
             # Single-LoRA: use PlainMultiheadAttentionLoRA as before
             for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
-                lora_mod = PlainMultiheadAttentionLoRA(submodule,
-                    enable_lora=self.params,
-                    r=self.rank,
-                    lora_alpha=self.alpha,
-                    dropout_rate=self.dropout)
+                if isinstance(submodule, tvis.Attention):
+                    lora_mod = TiMMViTAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
+                elif isinstance(submodule, nn.MultiheadAttention):
+                    lora_mod = PlainMultiheadAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
+                else:
+                    raise ValueError("Not implemented.")
                 # Load weights for this layer
                 for param_name in ['q_proj', 'k_proj', 'v_proj', 'proj']:
                     if param_name in self.lora_modules[0].get(f'layer_{i}', {}):
@@ -222,18 +235,33 @@ class Adapt(BaseTTAModule):
             for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
                 lora_experts = []
                 for expert_idx, expert_weights in enumerate(self.lora_modules):
-                    lora_mod = PlainMultiheadAttentionLoRA(submodule,
-                        enable_lora=self.params,
-                        r=self.rank,
-                        lora_alpha=self.alpha,
-                        dropout_rate=self.dropout)
+                    if isinstance(submodule, tvis.Attention):
+                        lora_mod = TiMMViTAttentionLoRA(
+                            submodule,
+                            enable_lora=self.params,
+                            r=self.rank,
+                            lora_alpha=self.alpha,
+                            dropout_rate=self.dropout
+                        )
+                        hidden_size = submodule.qkv.in_features
+                    elif isinstance(submodule, nn.MultiheadAttention):                    
+                        lora_mod = PlainMultiheadAttentionLoRA(
+                            submodule,
+                            enable_lora=self.params,
+                            r=self.rank,
+                            lora_alpha=self.alpha,
+                            dropout_rate=self.dropout
+                        )
+                        hidden_size = submodule.embed_dim
+                    else:
+                        raise ValueError("Not implemented")
                     for param_name in ['q_proj', 'k_proj', 'v_proj', 'proj']:
                         if param_name in expert_weights.get(f'layer_{i}', {}):
                             for wname in ['w_lora_A', 'w_lora_B']:
                                 w = expert_weights[f'layer_{i}'][param_name][wname]
                                 getattr(getattr(lora_mod, param_name), wname).data.copy_(w)
                     lora_experts.append(lora_mod)
-                router = Router(num_experts=len(lora_experts), strategy='ot', k=10, hidden_size=submodule.embed_dim)
+                router = Router(num_experts=len(lora_experts), strategy=self.strategy, k=10, hidden_size=hidden_size)
                 multi_lora_layer = MultiLoRALayer(submodule, lora_experts, router, **kwargs)
                 setattr(block, name, multi_lora_layer)
                 self.list_lora_layers[i] = (block, name, submodule, multi_lora_layer)
@@ -264,6 +292,47 @@ class Adapt(BaseTTAModule):
         percent = 100 * trainable / total if total > 0 else 0
         print(f"Trainable parameters: {trainable:,} / {total:,} ({percent:.2f}%)")    
     
+    @torch.no_grad()
+    def zero(self, views):
+        # here, we assume that the 'inputs' are a batch of augmented images,
+        # where the first image is the original image and the rest are augmented\
+
+        # compute text features (only once)
+        if hasattr(self, "z_txt"):
+            z_txt = self.z_txt
+        else:
+            z_txt = self.model.get_text_features()
+            self.z_txt = z_txt
+        
+        # forward views online
+        z_img = self.model.get_image_features(views)
+
+        # compute probabilities and confidence filter 
+        l = z_img @ z_txt.t() # unscaled logits
+        p = (l / self.model.temp).softmax(1) # probabilities
+        l_filt, _, sorted_idx = confidence_filter(l, p, top=self.gamma, return_idx=True) # retain most confident views
+        
+        # zero-out the temperature, marginalize and predict
+        zero_temp = torch.finfo(l_filt.dtype).eps
+        p_bar = (l_filt / zero_temp).softmax(1).sum(0) # marginalize
+        
+        # check if we have to break ties in some way
+        max_counts, scalar_pred = torch.max(p_bar, dim=-1)
+        ties = [scalar_pred]
+        for i in range(len(p_bar)):
+            if i == scalar_pred: continue
+            if p_bar[i] == max_counts: ties.append(i)
+
+        # if so, break ties greedily
+        if len(ties) > 1:
+            k = int(views.size(0) * self.gamma)
+            sorted_l = l[sorted_idx]
+            scalar_pred = greedy_break(ties, sorted_l[k:], device=l.device)
+            p_bar[scalar_pred]+=1
+        
+        # need to unsqueeze for compatibility with the 'accuracy' function
+        return p_bar.unsqueeze(0)
+    
     def step(self, *args, **kwargs):
         pass
 
@@ -271,6 +340,7 @@ class Adapt(BaseTTAModule):
         return self.forward(*args, **kwargs)
     
     def inference(self, inputs):
-        if inputs.ndim == 3:
-            inputs = inputs.unsqueeze(0)
-        return self.model(inputs)
+        # if inputs.ndim == 3:
+        #     inputs = inputs.unsqueeze(0)
+        # return self.model(inputs)
+        return self.zero(inputs)

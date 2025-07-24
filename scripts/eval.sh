@@ -3,8 +3,10 @@
 # Define arrays for parameters
 set_ids=("dr_regular" "dr_uwf" "fundus" "glaucoma" "bus" "mammo_calc" "mammo_mass")
 dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case_category" "pathology" "pathology")
-architectures=("ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip")
-tuners=("Adapt") #"Zero" "ZeroShot" 
+architectures=("ViT-B/16" "ViT-B/32" "pubmedclip") # "biomedclip"
+tuners=("Adapt" "Zero") # "ZeroShot"  
+routers=("uniform" "arrow")
+num_views=(2 4 8 16 32)
 seeds_zero=(0 1 2)
 seeds_adapt=(0 1 2)
 seeds_zeroshot=(0)
@@ -33,21 +35,43 @@ for i in "${!set_ids[@]}"; do
             else
                 seeds=("${seeds_zeroshot[@]}")
             fi
-            
-            # Loop through seeds
-            for seed in "${seeds[@]}"; do
-                echo "Running: set_id=$set_id, dataset_mode=$dataset_mode, arch=$arch, tuner=$tuner, seed=$seed"
-                python run.py \
-                    --ctx_init "a_photo_of_a" \
-                    --set_id "$set_id" \
-                    --dataset_mode "$dataset_mode" \
-                    --arch "$arch" \
-                    --tuner "$tuner" \
-                    --seed "$seed" \
-                    --pretrained "$pretrained_arg" \
-                    --results_dir "./checkpoints" \
-                    --eval 0 \
-                    # --route 1
+            for n_views in "${num_views[@]}"; do
+                # If Adapt, loop through routers
+                if [ "$tuner" = "Adapt" ]; then
+                    for router in "${routers[@]}"; do
+                        for seed in "${seeds[@]}"; do
+                            echo "Running: set_id=$set_id, dataset_mode=$dataset_mode, arch=$arch, tuner=$tuner, router=$router, seed=$seed, num_views=$n_views"
+                            python run.py \
+                                --ctx_init "a_photo_of_a" \
+                                --set_id "$set_id" \
+                                --dataset_mode "$dataset_mode" \
+                                --arch "$arch" \
+                                --tuner "$tuner" \
+                                --pretrained "$pretrained_arg" \
+                                --seed "$seed" \
+                                --eval 1 \
+                                --route 1 \
+                                --routing_strategy "$router" \
+                                --num_views "$n_views" \
+                                --results_dir "./results/$tuner/$router"
+                        done
+                    done
+                else
+                    for seed in "${seeds[@]}"; do
+                        echo "Running: set_id=$set_id, dataset_mode=$dataset_mode, arch=$arch, tuner=$tuner, seed=$seed, num_views=$n_views"
+                        python run.py \
+                            --ctx_init "a_photo_of_a" \
+                            --set_id "$set_id" \
+                            --dataset_mode "$dataset_mode" \
+                            --arch "$arch" \
+                            --tuner "$tuner" \
+                            --pretrained "$pretrained_arg" \
+                            --seed "$seed" \
+                            --eval 1 \
+                            --num_views "$n_views" \
+                            --results_dir "./results/$tuner"
+                    done
+                fi
             done
         done
     done

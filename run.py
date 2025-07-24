@@ -26,6 +26,7 @@ def main(args):
             seed=args.seed,
             model=args.model, 
             ctx_init=args.ctx_init,
+            num_views=args.num_views,
             # lora - only relevant for Adapt
             r=args.r,
             lr=args.lr,
