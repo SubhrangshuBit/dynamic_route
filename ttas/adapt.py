@@ -16,12 +16,12 @@ class Adapt(BaseTTAModule):
         super().__init__(*args, **kwargs)
         self.name = "Adapt"
         self.total_iters = kwargs.get("n_iters")
+        self.routing_map = {}
         self.set_hyperparams(**kwargs)
         self.prepare_model(*args, **kwargs)
         self.apply_lora()
         self.load_lora(**kwargs)
         if not kwargs.get("eval"):
-            self.load_lora(**kwargs)
             self.prepare_optimizer(**kwargs)
             self._mark_only_lora_as_trainable()
             self.print_trainable_parameters()
@@ -262,12 +262,13 @@ class Adapt(BaseTTAModule):
                                 getattr(getattr(lora_mod, param_name), wname).data.copy_(w)
                     lora_experts.append(lora_mod)
                 router = Router(num_experts=len(lora_experts), strategy=self.strategy, k=10, hidden_size=hidden_size)
+                self.routing_map[f"block_{i}"] = router.routing_map
                 multi_lora_layer = MultiLoRALayer(submodule, lora_experts, router, **kwargs)
                 setattr(block, name, multi_lora_layer)
                 self.list_lora_layers[i] = (block, name, submodule, multi_lora_layer)
                 self.multi_lora_layer_map[(block, name)] = multi_lora_layer
             print("Loaded and routed multiple LoRA experts per attention layer (multi-LoRA Arrow mode).")
-        
+
     def prepare_optimizer(self, **kwargs):
         # optimizer
         self.optimizer = torch.optim.AdamW(  # type: ignore
@@ -340,7 +341,9 @@ class Adapt(BaseTTAModule):
         return self.forward(*args, **kwargs)
     
     def inference(self, inputs):
-        # if inputs.ndim == 3:
-        #     inputs = inputs.unsqueeze(0)
-        # return self.model(inputs)
-        return self.zero(inputs)
+        if self.num_views <= 1:
+            if inputs.ndim == 3:
+                inputs = inputs.unsqueeze(0)
+            return self.model(inputs)
+        else:
+            return self.zero(inputs)

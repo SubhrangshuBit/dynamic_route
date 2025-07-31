@@ -10,6 +10,7 @@ def router(args):
     experts = []
     backbone = args.arch.replace('/', '').replace('-', '').lower()
     save_dir = f'./experts/{backbone}/'
+    # load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     
     # LoRA: Loading...

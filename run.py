@@ -1,5 +1,4 @@
 import os
-from random import choice
 import torch
 import argparse
 import torch.utils.data
@@ -100,6 +99,9 @@ def main(args):
         
         results = augment_results(results, args)
         display_results(results, save_to=output_path)
+
+        # Save routing map
+        # torch.save(tta_module.routing_map, f"./results/{args.routing_strategy}/{args.routing_strategy}_{args.set_id}_route_map.pt",)
         # Save Zero-shot results separately
         # if args.seed == 0:
         #     df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
