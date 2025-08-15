@@ -101,7 +101,7 @@ def main(args):
         display_results(results, save_to=output_path)
 
         # Save routing map
-        # torch.save(tta_module.routing_map, f"./results/{args.routing_strategy}/{args.routing_strategy}_{args.set_id}_route_map.pt",)
+        torch.save(tta_module.routing_map, f"./results/analysis/{args.routing_strategy}_{args.set_id}_route_map.pt",)
         # Save Zero-shot results separately
         # if args.seed == 0:
         #     df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
@@ -222,7 +222,7 @@ if __name__ == '__main__':
 
     # hardware arguments
     parser.add_argument('--gpu', default=0, type=int, help='GPU id to use.')
-    parser.add_argument('--results_dir', type=str, default='./results', help='directory to save results')
+    parser.add_argument('--results_dir', type=str, default='./results/rough', help='directory to save results')
     parser.add_argument('-j', '--workers', default=6, type=int, metavar='N', help='number of data loading workers (default: 8)')
 
     # development arguments

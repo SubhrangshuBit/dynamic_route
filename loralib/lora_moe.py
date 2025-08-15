@@ -5,6 +5,8 @@ import torch.nn.functional as F
 import timm.models.vision_transformer as tvis
 from typing import List, Optional
 from .sinkhorn import SinkhornDistance
+from utils.tools import _low_rank_svd
+
 class Router(nn.Module):
     """
     Routes tokens to LoRA experts using Arrow or other strategies.
@@ -24,34 +26,51 @@ class Router(nn.Module):
         self.W: Optional[torch.Tensor] = None  # Routing weights, set by routing algo
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    def get_routing_mask(self, x):
+        # Compute a new mask for each input and detach
+        mask = self.forward(x)
+        return mask.detach()
+    
     def set_arrow_weights(self, 
-                          lora_experts: List[nn.Module], 
+                          lora_experts: List[nn.Module],
+                        #   base_wt: torch.Tensor, # Experiment-3
                           param_name: str = 'q_proj'
                         ) -> None:
         """
-        Routing weight initialization
-        Arrow
-        -----
+        Representative module vector initialization
         For each expert, compute SVD(A @ B.T), take first right singular vector as router weight.
-        Sets self.W: (num_experts, hidden_dim)
+        Parameters:
+        ----------
+        lora_experts: List[nn.Module]
+            List of low-rank expert modules
+        param_name: str (default=q_proj)
+            Name of the projection weight within each low-rank module
+        
+        Returns:
+        -------
+        self.W: (num_experts, hidden_dim)
+            Representative vectors for each lora module projection
         """
         W = []
-        BA = []
         for expert in lora_experts:
 
-            # Get weights of expert
-            A = getattr(getattr(expert, param_name), 'w_lora_A')  # (r, out)
-            B = getattr(getattr(expert, param_name), 'w_lora_B')  # (out, r)
+            # Get projection weights of expert
+            A = getattr(getattr(expert, param_name), 'w_lora_A').to(torch.float32)  # (r, out)
+            B = getattr(getattr(expert, param_name), 'w_lora_B').to(torch.float32)  # (out, r)
+
+            # Singular value decomposition
+            # --- Experiment-3 --- #
+            # assert M.size() == base_wt.size()
+            # M = torch.matmul(B, A) + base_wt
+            # -------------------- #
             M = torch.matmul(B, A)  # (out, out)
-            BA.append(M)
-            try:
-                _, s, v = torch.svd(M)
-            except Exception:
-                _, s, v = torch.linalg.svd(M)
-            
+            _, s, v = torch.linalg.svd(M.to(torch.float32))
+            # _, s, v = _low_rank_svd(A=A, B=B)
+
             # Weight representative vector
             # v1 = torch.sum(s*v, dim=1)/torch.sum(s)  # (out,)
             v1 = v[:, 0]  # (out,)
+            
             # Project v1 to hidden_dim if needed (pad or truncate)
             if v1.shape[0] != self.hidden_size:
                 if v1.shape[0] < self.hidden_size:
@@ -60,7 +79,6 @@ class Router(nn.Module):
                     v1 = v1[:self.hidden_size]
             W.append(v1)
         self.W = torch.stack(W, dim=0).to(self.device)  # (num_experts, hidden_dim)
-        self.BA = torch.stack(BA, dim=0).to(self.device) # (num_experts, hidden_dim, hidden_dim)
 
     def forward(self, 
                 x: torch.Tensor
@@ -71,6 +89,7 @@ class Router(nn.Module):
         Returns:
             probs: (batch, seq_len, num_experts)
         """
+        # --- Routing mechanism: Arrow --- #
         if self.strategy == 'arrow':
             # Arrow Routing: logits = abs(Wh)
             logits = torch.einsum('eh,bsh->bse', self.W, x).abs()  # (batch, seq_len, num_experts)
@@ -81,6 +100,8 @@ class Router(nn.Module):
             probs = torch.softmax(mask, dim=-1)
             self.routing_map += probs.detach().cpu()
             return probs
+        
+        # --- Routing mechanism: Optimal Transport --- #
         elif self.strategy == "ot":
             # x: (batch, seq_len, hidden_dim), self.W: (num_experts, hidden_dim)
             batch, seq_len, _ = x.shape
@@ -92,6 +113,8 @@ class Router(nn.Module):
             probs = torch.tensor(P, device=x.device, dtype=x.dtype) # (batch, seq_len, num_experts)
             self.routing_map += probs.detach().cpu()
             return probs
+        
+        # --- Routing mechanism: Uniform --- #
         elif self.strategy == 'uniform':
             # For uniform routing, assign equal probability to each expert for every token.
             batch, seq_len, hidden_dim = x.shape
@@ -102,6 +125,8 @@ class Router(nn.Module):
                             )
             self.routing_map += probs.detach().cpu()
             return probs
+        
+        # --- Routing mechanism: Zeros --- #
         elif self.strategy.lower() == "zeroshot":
             batch, seq_len, hidden_dim = x.shape
             probs = torch.zeros((batch, seq_len, self.num_experts),
@@ -110,6 +135,8 @@ class Router(nn.Module):
                             )
             self.routing_map += probs.detach().cpu()
             return probs
+        
+        # --- Routing mechanism: Ones --- #
         elif self.strategy.lower() == "oneshot":
             batch, seq_len, hidden_dim = x.shape
             probs = torch.ones((batch, seq_len, self.num_experts),
@@ -131,7 +158,7 @@ class MultiLoRALayer(nn.Module):
                  lora_experts: List[nn.Module], 
                  router: Router=None,
                  **kwargs,
-            ):
+                ):
         super().__init__()
 
         self.base_layer = base_layer
@@ -148,12 +175,10 @@ class MultiLoRALayer(nn.Module):
         # Expert modules
         assert len(lora_experts) > 0, "No experts."     
         self.lora_experts = nn.ModuleList(lora_experts)
-        
+
         # Routing function
         self.router = router
-        if self.router.strategy in ["arrow", "ot"]:
-            self.router.set_arrow_weights(self.lora_experts)
-        
+                
         # Ensure q_proj, k_proj, v_proj, proj are available and initialized as in base layer
         # If not present, create and initialize from base_layer
         # Initialize parameters
@@ -209,9 +234,7 @@ class MultiLoRALayer(nn.Module):
                        key: torch.Tensor, 
                        value: torch.Tensor, 
                        key_padding_mask: Optional[torch.Tensor] = None,
-                       need_weights: bool = True,
                        attn_mask: Optional[torch.Tensor] = None,
-                       average_attn_weights: bool = True,
                        is_causal: bool = False,
                        **kwargs
                     ):
@@ -229,13 +252,12 @@ class MultiLoRALayer(nn.Module):
         if attn_mask is not None and is_causal:
             raise AssertionError("Only allow causal mask or attn_mask")
         is_batched = query.dim() == 3
-        key_padding_mask = F._canonical_mask(
-            mask=key_padding_mask,
-            mask_name="key_padding_mask",
-            other_type=F._none_or_dtype(attn_mask),
-            other_name="attn_mask",
-            target_type=query.dtype
-        )
+        key_padding_mask = F._canonical_mask(mask=key_padding_mask,
+                                             mask_name="key_padding_mask",
+                                             other_type=F._none_or_dtype(attn_mask),
+                                             other_name="attn_mask",
+                                             target_type=query.dtype
+                                            )
         if self.batch_first and is_batched:
             if key is value:
                 if query is key:
@@ -248,67 +270,95 @@ class MultiLoRALayer(nn.Module):
         tgt_len, bsz, embed_dim = query.shape
         src_len, _, _ = key.shape
 
-        # Routing mask
-        routing_mask = self.router.forward(query.transpose(0, 1))  # (batch, seq_len, num_experts)
-        routing_mask = routing_mask.transpose(0, 1)  # (seq_len, batch, num_experts)
+
+        # --- Experiment - 2: One adapter for all network --- #
+        # if routing_mask is None:
+        #     routing_mask = self.router.get_routing_mask(query.transpose(1, 0))
+        # --------------------------------------------------- #
 
         # Merge LoRA weights based on routing
         def merge_proj(proj_name, x):
+            # Generate the routing mask
+            if self.router.strategy in ["arrow", "ot"]:
+                self.router.set_arrow_weights(self.lora_experts, param_name=proj_name)
+                # --- Experiment - 3: SVD(Base layer + Projection layer) --- #
+                # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
+                # self.router.set_arrow_weights(self.lora_experts, base_layer_weight, param_name=proj_name)
+                # ---------------------------------------------------------- #
+            routing_mask = self.router.forward(x.transpose(0, 1))  # (batch, seq_len, num_experts)
+            # --- Experiment - 1: One adapter for all tokens --- #
+            # def select_one_expert_for_all_tokens(weights):
+            #     # Step 1: Aggregate the weights across seq_len (dim=1)
+            #     expert_scores = weights.sum(dim=1)  # shape: (batch, num_experts)
+            #     # Step 2: Choose the expert with max aggregated weight for each batch
+            #     best_expert = expert_scores.argmax(dim=-1)  # shape: (batch,)
+            #     # Step 3: Create binary mask
+            #     batch_size, seq_len, num_experts = weights.shape
+            #     binary_mask = torch.zeros_like(weights, dtype=torch.int)
+            #     for b in range(batch_size):
+            #         binary_mask[b, :, best_expert[b]] = 1
+            #     return binary_mask
+            # bin_routing_mask = select_one_expert_for_all_tokens(routing_mask)
+            # weights = bin_routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
+            # ---------------------------------------------------------- #
+            weights = routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
+
+            # Low-rank adapters of each projection layer (W_q, W_k, W_v or W_out)            
             lora_As = torch.stack([getattr(getattr(expert, proj_name), 'w_lora_A') for expert in self.lora_experts], dim=0)
             lora_Bs = torch.stack([getattr(getattr(expert, proj_name), 'w_lora_B') for expert in self.lora_experts], dim=0)
+            
             # Get scaling for each expert
             alpha = torch.tensor([float(getattr(getattr(expert, proj_name), 'lora_alpha')) for expert in self.lora_experts], device=x.device)
             r_val = torch.tensor([float(getattr(getattr(expert, proj_name), 'r')) for expert in self.lora_experts], device=x.device)
             scaling = (alpha / r_val.sqrt()).view(1, 1, -1, 1, 1)  # (1, 1, num_experts, 1, 1)
-            weights = routing_mask.unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1)
-            # ----------- Expert choice ----------- #
             
-            # ------------------------------------- #
-            # Apply scaling to each expert's A and B before summing
+            # Apply routing weights and scaling to each expert's A and B before summing
             dynamic_As = (weights * lora_As.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, r, out_dim)
             dynamic_Bs = (weights * lora_Bs.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, out_dim, r)
             dynamic_AB = torch.matmul(dynamic_Bs, dynamic_As).transpose(-1, -2)  # (seq_len, batch, out_dim, out_dim)
-            # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
+            
+            # Merge the LoRA output and original output
             orig_output = eval(f"self.base_layer.{proj_name}").forward(x)
             x_proj = torch.einsum('sbo,sboh->sbh', x, dynamic_AB)  # (seq_len, batch, out_dim)
             return orig_output + x_proj
 
+        # Query
         if "q" in self.enabled_lora_modules:
             q = merge_proj('q_proj', query)
         else:
             q = self.base_layer.q_proj(query)
 
+        # Key
         if "k" in self.enabled_lora_modules:
             k = merge_proj('k_proj', key)
         else:
             k = self.base_layer.k_proj(key)
 
+        # Value
         if "v" in self.enabled_lora_modules:
             v = merge_proj('v_proj', value)
         else:
             v = self.base_layer.v_proj(value)
 
-        attn_mask = F._canonical_mask(
-            mask=attn_mask,
-            mask_name="attn_mask",
-            other_type=F._none_or_dtype(key_padding_mask),
-            other_name="key_padding_mask",
-            target_type=q.dtype,
-            check_other=False,
-        )
+        attn_mask = F._canonical_mask(mask=attn_mask,
+                                      mask_name="attn_mask",
+                                      other_type=F._none_or_dtype(key_padding_mask),
+                                      other_name="key_padding_mask",
+                                      target_type=q.dtype,
+                                      check_other=False,
+                                    )
 
         if attn_mask is not None:
             if attn_mask.dim() == 2:
                 correct_2d_size = (tgt_len, src_len)
                 if attn_mask.shape != correct_2d_size:
-                    raise RuntimeError(
-                        f"The shape of the 2D attn_mask is {attn_mask.shape}, but should be {correct_2d_size}.")
+                    raise RuntimeError(f"The shape of the 2D attn_mask is {attn_mask.shape}, but should be {correct_2d_size}.")
                 attn_mask = attn_mask.unsqueeze(0)
+            
             elif attn_mask.dim() == 3:
                 correct_3d_size = (bsz * self.num_heads, tgt_len, src_len)
                 if attn_mask.shape != correct_3d_size:
-                    raise RuntimeError(
-                        f"The shape of the 3D attn_mask is {attn_mask.shape}, but should be {correct_3d_size}.")
+                    raise RuntimeError(f"The shape of the 3D attn_mask is {attn_mask.shape}, but should be {correct_3d_size}.")
             else:
                 raise RuntimeError(f"attn_mask's dimension {attn_mask.dim()} is not supported")
 
@@ -341,10 +391,5 @@ class MultiLoRALayer(nn.Module):
             return attn_output.transpose(1, 0), None
         return attn_output, None
     
-    def forward(self,
-                query: torch.Tensor,
-                key: torch.Tensor,
-                value: torch.Tensor,
-                **kwargs
-            ):
+    def forward(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, **kwargs):
         return self.forward_module(query, key, value, **kwargs)

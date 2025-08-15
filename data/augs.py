@@ -139,15 +139,8 @@ class MultiViewCropAndFlip:
 def get_transforms(tta_module, set_id, resolution, num_views=64):
     base_transform, preprocess = create_standard_clip_transforms(data_name=set_id)
     print(f"Using {tta_module.name} TTA module.")
-
-    if tta_module.name.lower() == "zero":
-        data_transform = MultiViewCropAndFlip(
-            base_transform, preprocess,
-            crop_resolution=resolution,
-            n_views=num_views-1
-        )
     
-    elif tta_module.name.lower() == "adapt":
+    if tta_module.name.lower() in ["zero", "adapt", "visionadapt"]:
         data_transform = MultiViewCropAndFlip(
             base_transform, preprocess,
             crop_resolution=resolution,

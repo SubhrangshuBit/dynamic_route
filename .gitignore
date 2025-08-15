@@ -7,8 +7,8 @@ __pycache__
 # results
 results/
 experts/
-related/
 
 # files
 task.qsub
 explore.ipynb
+*.o*

@@ -29,7 +29,7 @@ class SinkhornDistance(nn.Module):
 
     def forward(self, x, y):
         # The Sinkhorn algorithm takes as input three variables :
-        C = self._cost_matrix(x, y)  # Wasserstein cost function
+        C = self._cost_matrix(x, y, p=1)  # Wasserstein cost function
         x_points = x.shape[-2]
         y_points = y.shape[-2]
         if x.dim() == 2:

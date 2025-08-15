@@ -240,3 +240,42 @@ def greedy_break(ties, logits, device):
         if pred in ties_tensor:
             return pred
     return break_sample_tie(ties, logit=logits[0], device=device)
+
+def _maybe_scale(vectors, eigvals):
+    """
+    Post Processing of the retrieved outputs,
+    scales the output by the eigenvalue if needed.
+    """
+    output = {}
+    for expert_name, expert_data in vectors.items():
+        output[expert_name] = {}
+        for layer_name, vector in expert_data.items():
+            vector = vector * eigvals[expert_name][layer_name]
+            output[expert_name][layer_name] = torch.from_numpy(vector)
+    return output
+
+def _low_rank_svd(A, B):
+    """Faster SVD computation for low rank matrices"""
+
+    # Compute SVD of A
+    U_A, Sigma_A, V_A = torch.svd(A)
+
+    # Compute SVD of B.T (transpose of B)
+    U_B, Sigma_B, V_B = torch.svd(B.T)
+
+    # Compute product matrix C = Sigma_A * (V_A.T @ V_B) * Sigma_B
+    # Since V_A and V_B are orthogonal, their product is also an orthogonal matrix
+    C = Sigma_A.diag_embed() @ V_A.t() @ V_B @ Sigma_B.diag_embed()
+
+    # Compute SVD of the product matrix C
+    U_C, Sigma_C, V_C = torch.svd(C.to(torch.float32))
+
+    # Construct the final SVD components of W
+    U_W = U_A @ U_C
+    V_W_T = V_C.t() @ U_B.t()
+
+    diff_AB = (U_W.T @ U_A).abs().diag()
+    # if diff_AB[0] < 0.9:
+        # print("The first singular vector of U_A and U_AB are not aligned")
+
+    return U_W, Sigma_C, V_W_T

@@ -10,16 +10,19 @@ def router(args):
     experts = []
     backbone = args.arch.replace('/', '').replace('-', '').lower()
     save_dir = f'./experts/{backbone}/'
-    # load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     
     # LoRA: Loading...
-    if args.route:
+    if args.route == 1:
         experts_dir = Path(save_dir)
         experts = [str(expert_file) for expert_file in experts_dir.glob(f"*/*/{args.k_shot}shots/seed{args.seed}/*_LoRA.pt") \
                    if args.set_id not in str(expert_file)]
+    elif args.route == 99: # SANITY CHECK - should route through set_id trained module
+        experts_dir = Path(save_dir)
+        experts = [str(expert_file) for expert_file in experts_dir.glob(f"*/*/{args.k_shot}shots/seed{args.seed}/*_LoRA.pt")]
     else:
         experts.append(load_path)
+
     return experts
 
 def create_results_filename(tta_module, args):
