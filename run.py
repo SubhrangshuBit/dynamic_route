@@ -85,8 +85,9 @@ def main(args):
         # run evaluation over the dataset
         df, results[set_id] = test_time_adapt_eval(test_loader, tta_module, args)
         # log and release memory
-        accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
-        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
+        accs = [results[set_id][k].item() for k in results[set_id] if "Acc@1" in k]
+        balanced_accs = [results[set_id][k] for k in results[set_id] if "BalancedAcc" in k]
+        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f} BAcc@1 {balanced_accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
         del test_dataset, test_loader
 
         # create the folder
@@ -101,7 +102,7 @@ def main(args):
         display_results(results, save_to=output_path)
 
         # Save routing map
-        torch.save(tta_module.routing_map, f"./results/analysis/{args.routing_strategy}_{args.set_id}_route_map.pt",)
+        # torch.save(tta_module.routing_map, f"./results/analysis/{args.routing_strategy}_{args.set_id}_route_map.pt",)
         # Save Zero-shot results separately
         # if args.seed == 0:
         #     df.to_csv(f"./{args.results_dir}/{args.arch.replace('/', '')}_{args.set_id}_{args.tuner}_{args.seed}.csv", index=False)
@@ -160,7 +161,7 @@ def main(args):
         test_loader = torch.utils.data.DataLoader(
             test_dataset,
             batch_size=1, # episodic TTA!
-            shuffle=True, # irrelevant 
+            shuffle=True, # irrelevant  
             num_workers=args.workers, 
             pin_memory=True,
             drop_last=False
@@ -174,8 +175,9 @@ def main(args):
         # run evaluation over the dataset
         df, results[set_id] = test_time_adapt_eval(test_loader, trained_tta_module, args)
         # log and release memory
-        accs = [results[set_id][k].item() for k in results[set_id] if "Acc" in k]
-        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
+        accs = [results[set_id][k].item() for k in results[set_id] if "Acc@1" in k]
+        balanced_accs = [results[set_id][k] for k in results[set_id] if "BalancedAcc" in k]
+        print(f"=> Testset [{set_id}]: Acc@1 {accs[0]:.2f} BAcc@1 {balanced_accs[0]:.2f}\n") #/ Acc@5 {accs[1]:.2f} / Acc@10 {accs[2]:.2f}
         del test_dataset, test_loader
 
 

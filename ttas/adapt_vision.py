@@ -15,6 +15,7 @@ class VisionAdapt(BaseTTAModule):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.name = "VisionAdapt"
+        self.total_iters = kwargs.get("n_iters")
         self.routing_map = {}
         self.set_hyperparams(**kwargs)
         self.prepare_model(*args, **kwargs)
@@ -252,7 +253,7 @@ class VisionAdapt(BaseTTAModule):
 
     def prepare_optimizer(self, **kwargs):
         # optimizer
-        self.optimizer = torch.optim.sgd(  # type: ignore
+        self.optimizer = torch.optim.SGD(  # type: ignore
             self.get_ctx_vision_parameters(),
             lr=kwargs.get("lr", 1e-4)
         )
@@ -260,7 +261,7 @@ class VisionAdapt(BaseTTAModule):
 
     def forward(self, *args, **kwargs):
         return self.inference(*args, **kwargs)
-    
+
     def print_trainable_parameters(self):
         total = 0
         trainable = 0
@@ -279,9 +280,6 @@ class VisionAdapt(BaseTTAModule):
         return self.forward(*args, **kwargs)
     
     def inference(self, inputs):
-        if self.num_views <= 1:
-            if inputs.ndim == 3:
-                inputs = inputs.unsqueeze(0)
-            return self.model(inputs)
-        else:
-            return self.zero(inputs)
+        if inputs.ndim == 3:
+            inputs = inputs.unsqueeze(0)
+        return self.model(inputs)

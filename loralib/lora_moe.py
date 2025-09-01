@@ -229,7 +229,7 @@ class MultiLoRALayer(nn.Module):
         
         self.scaled_dot_product_attention = F.scaled_dot_product_attention
 
-    def forward_module(self, 
+    def forward_module_mha(self, 
                        query: torch.Tensor, 
                        key: torch.Tensor, 
                        value: torch.Tensor, 
@@ -391,5 +391,120 @@ class MultiLoRALayer(nn.Module):
             return attn_output.transpose(1, 0), None
         return attn_output, None
     
+    def forward_module_timm(self, 
+                            x: torch.Tensor, 
+                            attn_mask: Optional[torch.Tensor] = None, 
+                            is_causal: bool = False):
+        """
+        Forward proxy for MultiLoRA.
+        Args:
+            x: 3*(seq_len, batch, hidden_dim)
+            attn_mask: (seq_len, batch)
+            **kwargs: as per base_layer
+        Returns:
+            out: output of base_layer with routed LoRA applied to query, key, and value
+        """
+        B, N, C = x.shape
+        # --- Experiment - 2: One adapter for all network --- #
+        # if routing_mask is None:
+        #     routing_mask = self.router.get_routing_mask(query.transpose(1, 0))
+        # --------------------------------------------------- #
+
+        # Merge LoRA weights based on routing
+        def merge_proj(proj_name, x):
+            # Generate the routing mask
+            if self.router.strategy in ["arrow", "ot"]:
+                self.router.set_arrow_weights(self.lora_experts, param_name=proj_name)
+                # --- Experiment - 3: SVD(Base layer + Projection layer) --- #
+                # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
+                # self.router.set_arrow_weights(self.lora_experts, base_layer_weight, param_name=proj_name)
+                # ---------------------------------------------------------- #
+            routing_mask = self.router.forward(x.transpose(0, 1))  # (batch, seq_len, num_experts)
+            # --- Experiment - 1: One adapter for all tokens --- #
+            # def select_one_expert_for_all_tokens(weights):
+            #     # Step 1: Aggregate the weights across seq_len (dim=1)
+            #     expert_scores = weights.sum(dim=1)  # shape: (batch, num_experts)
+            #     # Step 2: Choose the expert with max aggregated weight for each batch
+            #     best_expert = expert_scores.argmax(dim=-1)  # shape: (batch,)
+            #     # Step 3: Create binary mask
+            #     batch_size, seq_len, num_experts = weights.shape
+            #     binary_mask = torch.zeros_like(weights, dtype=torch.int)
+            #     for b in range(batch_size):
+            #         binary_mask[b, :, best_expert[b]] = 1
+            #     return binary_mask
+            # bin_routing_mask = select_one_expert_for_all_tokens(routing_mask)
+            # weights = bin_routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
+            # ---------------------------------------------------------- #
+            weights = routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
+
+            # Low-rank adapters of each projection layer (W_q, W_k, W_v or W_out)            
+            lora_As = torch.stack([getattr(getattr(expert, proj_name), 'w_lora_A') for expert in self.lora_experts], dim=0)
+            lora_Bs = torch.stack([getattr(getattr(expert, proj_name), 'w_lora_B') for expert in self.lora_experts], dim=0)
+            
+            # Get scaling for each expert
+            alpha = torch.tensor([float(getattr(getattr(expert, proj_name), 'lora_alpha')) for expert in self.lora_experts], device=x.device)
+            r_val = torch.tensor([float(getattr(getattr(expert, proj_name), 'r')) for expert in self.lora_experts], device=x.device)
+            scaling = (alpha / r_val.sqrt()).view(1, 1, -1, 1, 1)  # (1, 1, num_experts, 1, 1)
+            
+            # Apply routing weights and scaling to each expert's A and B before summing
+            dynamic_As = (weights * lora_As.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, r, out_dim)
+            dynamic_Bs = (weights * lora_Bs.unsqueeze(0).unsqueeze(0)).sum(dim=2)  # (seq_len, batch, out_dim, r)
+            dynamic_AB = torch.matmul(dynamic_Bs, dynamic_As).transpose(-1, -2)  # (seq_len, batch, out_dim, out_dim)
+            
+            # Merge the LoRA output and original output
+            orig_output = eval(f"self.base_layer.{proj_name}").forward(x)
+            x_proj = torch.einsum('sbo,sboh->sbh', x, dynamic_AB)  # (seq_len, batch, out_dim)
+            return orig_output + x_proj
+
+        # Query
+        if "q" in self.enabled_lora_modules:
+            q = merge_proj('q_proj', x)
+        else:
+            q = self.base_layer.q_proj(x)
+
+        # Key
+        if "k" in self.enabled_lora_modules:
+            k = merge_proj('k_proj', x)
+        else:
+            k = self.base_layer.k_proj(x)
+
+        # Value
+        if "v" in self.enabled_lora_modules:
+            v = merge_proj('v_proj', x)
+        else:
+            v = self.base_layer.v_proj(x)
+
+        # Reshape for multi-head
+        q = q.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)  # (B, num_heads, N, head_dim)
+        k = k.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        v = v.reshape(B, N, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+
+        # Apply normalization if available
+        if hasattr(self, 'q_norm'):
+            q = self.base_layer.q_norm(q)
+        if hasattr(self, 'k_norm'):
+            k = self.base_layer.k_norm(k)
+
+        # Scaled dot-product attention
+        q = q * self.scale
+        attn = torch.matmul(q, k.transpose(-2, -1))  # (B, num_heads, N, N)
+        if attn_mask is not None:
+            attn = attn + attn_mask
+        attn = attn.softmax(dim=-1)
+        if hasattr(self, 'attn_drop'):
+            attn = self.attn_drop(attn)
+        x = torch.matmul(attn, v)  # (B, num_heads, N, head_dim)
+        x = x.transpose(1, 2).reshape(B, N, C)
+        if "o" in self.enabled_lora_modules:
+            x = merge_proj("proj", x)
+        else:
+            x = self.base_layer.proj(x)
+        if hasattr(self, 'proj_drop'):
+            x = self.proj_drop(x)
+        return x
+    
     def forward(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, **kwargs):
-        return self.forward_module(query, key, value, **kwargs)
+        if isinstance(self.base_layer, nn.MultiheadAttention):
+            return self.forward_module_mha(query, key, value, **kwargs)
+        elif isinstance(self.base_layer, tvis.Attention):
+            return self.forward_module_timm(query, key, value, **kwargs)

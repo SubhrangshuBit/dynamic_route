@@ -47,7 +47,7 @@ class TextEncoder(nn.Module):
 class VisualPromptLearner(nn.Module):
     def __init__(self, clip_model):
         super().__init__()
-        n_ctx_vision = 192 # the number of vision context tokens
+        n_ctx_vision = 196 # the number of vision context tokens
         ctx_init_flag = True
         dtype = clip_model.dtype
         M = 4 # TODO: the number of our visual prompts
@@ -55,7 +55,7 @@ class VisualPromptLearner(nn.Module):
 
         # Initialize the prompts        
         if ctx_init_flag:
-            ctx_vision_vectors = torch.empty(1, 196, 768, dtype=dtype)
+            ctx_vision_vectors = torch.empty(1, n_ctx_vision, 768, dtype=dtype)
             nn.init.normal_(ctx_vision_vectors, std=0.02)
             
         else:
@@ -104,7 +104,6 @@ class ClipWrapper(nn.Module):
             self.tokenize_callable = get_tokenizer(model_name)
         
         self.name = f"CLIP-{arch}"
-        print("Model arch: \n", clip)
         self.prompt_learner = VisualPromptLearner(clip_model=clip)
         self.image_encoder = clip.visual
         #TODO: Do we need to build an HFTextEncoder for BiomedCLIP???
@@ -189,7 +188,7 @@ class ClipWrapper(nn.Module):
     def inference(self):
         from torch.nn import functional as F
         vision_prompts = self.prompt_learner()
-        image_features = self.image_encoder(vision_prompts)
+        image_features = self.get_image_features(vision_prompts)
         # image_feature_pool = image_features.mean(dim=0)
         # self.d = image_features.shape[-1]
         # image_features =  F.normalize(image_features, dim=2)  # N c d 
@@ -212,6 +211,9 @@ class ClipWrapper(nn.Module):
     def forward(self, image):
         # return self.inference(image)
         return self.inference()
+    
+    def __call__(self, *args, **kwargs):
+        return self.forward(*args, **kwargs)
 
 def get_clip(clip_arch, pretrained, device, ctx_init, 
              freeze_text=False, freeze_vision=False, 

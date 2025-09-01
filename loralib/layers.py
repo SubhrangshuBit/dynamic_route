@@ -509,7 +509,7 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         attn_output = attn_output.view(tgt_len, bsz, attn_output.size(1))
         if self.batch_first and is_batched:
             return attn_output.transpose(1, 0), None
-        return attn_output, None  
+        return attn_output, None 
 
     def train(self, mode: bool = True):
         super().train(mode)
@@ -774,7 +774,10 @@ class TiMMViTAttentionLoRA(nn.Module): #, LoRALayer
         super().train(mode)
         #self.lora_train(mode)
  
-    def forward_module(self, x: torch.Tensor, attn_mask: Optional[torch.Tensor] = None, is_causal: bool = False):
+    def forward_module(self, 
+                       x: torch.Tensor, 
+                       attn_mask: Optional[torch.Tensor] = None, 
+                       is_causal: bool = False):
         # x: (B, N, C)
         B, N, C = x.shape
         q = self.q_proj(x)

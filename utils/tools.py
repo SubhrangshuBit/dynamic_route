@@ -136,6 +136,31 @@ def accuracy(output, target, topk=(1,)):
         correct_k = correct[:k].reshape(-1).float().sum(0, keepdim=True)
         res.append(correct_k.mul_(100.0 / batch_size))
     return res, df_dict
+
+
+# Running balanced accuracy function
+@torch.no_grad()
+def running_balanced_accuracy(running_confusion, target, pred):
+    """
+    Updates the running confusion matrix and computes balanced accuracy.
+    Args:
+        running_confusion: torch.Tensor (num_classes, num_classes), running sum of confusion matrix
+        target: torch.Tensor (batch_size,)
+        pred: torch.Tensor (batch_size,)
+    Returns:
+        balanced_acc: float, balanced accuracy in percent
+        running_confusion: updated confusion matrix
+    """
+    # Update confusion matrix
+    for t, p in zip(target.view(-1), pred.view(-1)):
+        running_confusion[t.long(), p.long()] += 1
+    # Compute per-class recall
+    with torch.no_grad():
+        true_positives = running_confusion.diag()
+        support = running_confusion.sum(dim=1)
+        recall_per_class = torch.where(support > 0, true_positives / support, torch.zeros_like(support))
+        balanced_acc = recall_per_class.mean().item() * 100.0
+    return balanced_acc, running_confusion
         
 
 def load_model_weight(load_path, model, device, args):
