@@ -5,7 +5,7 @@ set_ids=("dr_regular" "dr_uwf" "fundus" "glaucoma" "bus"  "mammo_calc" "mammo_ma
 dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case_category" "pathology" "pathology") # 
 architectures=("ViT-B/16") # "ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip"
 tuners=("Adapt") # "Zero"
-routers=("oneshot") # "uniform" "arrow" "ot"
+routers=("ot") # "uniform" "arrow" "ot" "oneshot"
 num_views=(1) # 1 2 4 8 16 32
 seeds_zero=(0)
 seeds_adapt=(0 1 2)
@@ -50,10 +50,10 @@ for i in "${!set_ids[@]}"; do
                                 --pretrained "$pretrained_arg" \
                                 --seed "$seed" \
                                 --eval 1 \
-                                --route 0 \
+                                --route 1 \
                                 --routing_strategy "$router" \
                                 --num_views "$n_views" \
-                                --results_dir "./results/$tuner/Exp-mammo_mass/$router"
+                                --results_dir "./results/$tuner/$router"
                         done
                     done
                 else

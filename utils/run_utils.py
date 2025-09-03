@@ -13,7 +13,7 @@ def router(args):
     load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     # load_path = f'{save_dir}/mammo_mass/pathology/{args.k_shot}shots/seed{args.seed}/{backbone}_LoRA.pt'
     
-    # LoRA: Loading...
+    # LoRA
     if args.route == 1:
         experts_dir = Path(save_dir)
         experts = [str(expert_file) for expert_file in experts_dir.glob(f"*/*/{args.k_shot}shots/seed{args.seed}/*_LoRA.pt") \
@@ -56,8 +56,12 @@ def train_adapt(train_loader, tta_module, args):
     scaler = torch.cuda.amp.GradScaler()
     while count_iters < tta_module.total_iters:
         acc_train = 0
+        bacc_train = 0
         loss_epoch = 0.
         tot_samples = 0
+        # initialize running confusion matrix for balanced accuracy
+        num_classes = None
+        running_confusion = None
         tta_module.train()
         for i, (images, target) in enumerate(train_loader):
 
@@ -71,28 +75,41 @@ def train_adapt(train_loader, tta_module, args):
             images = [img.to(args.gpu, non_blocking=True) for img in images]
             images = torch.cat(images, dim=0)
 
-            # measure tta time with cuda events
-            start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-            start_event.record()
-
-            # infer (no torch.no_grad, allow gradients for both vision and text)
             with torch.cuda.amp.autocast():
+                # measure tta time with cuda events
+                start_event, end_event = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                start_event.record()
+
+                # infer (no torch.no_grad, allow gradients for both vision and text)
                 cosine_similarity = tta_module(images)
 
-            # finish measuring time
-            end_event.record()
-            torch.cuda.synchronize()
+                # finish measuring time
+                end_event.record()
+                torch.cuda.synchronize()
 
             # compute loss and metrics
-            loss = F.cross_entropy(cosine_similarity, target.view(-1))
-            acc1, ex_res = accuracy(cosine_similarity, target, topk=(1,))
-            acc_train += acc1[0] * target.shape[0]
+            loss = F.cross_entropy(cosine_similarity, target.view(-1), weight=tta_module.balanced_weights.to(args.gpu).half())
+            acc1, _ = accuracy(cosine_similarity, target, topk=(1,))
+            acc_train += acc1[0].item() * target.shape[0]
             loss_epoch += loss.item() * target.shape[0]
             tot_samples += target.shape[0]
+
+            # initialize confusion matrix if needed
+            if running_confusion is None:
+                num_classes = cosine_similarity.shape[1]
+                running_confusion = torch.zeros((num_classes, num_classes), dtype=torch.long, device=cosine_similarity.device)
+
+            # get predicted labels
+            _, pred = cosine_similarity.topk(k=1, dim=1, largest=True, sorted=True)
+            pred = pred.view(-1)
+            # update running balanced accuracy
+            from .tools import running_balanced_accuracy
+            balanced_acc, running_confusion = running_balanced_accuracy(running_confusion, target, pred)
+            bacc_train += balanced_acc * target.shape[0]
             
             # optimizer and backprop step
             tta_module.optimizer.zero_grad()
-            scaler.scale(loss).backward(retain_graph=True)
+            scaler.scale(loss).backward()
             scaler.step(tta_module.optimizer)
             scaler.update()
             tta_module.scheduler.step()
@@ -101,17 +118,19 @@ def train_adapt(train_loader, tta_module, args):
             if count_iters == tta_module.total_iters:
                 break
 
-            if count_iters < tta_module.total_iters:
-                acc_train /= tot_samples
-                loss_epoch /= tot_samples
-                current_lr = tta_module.scheduler.get_last_lr()[0]
-                print('Epoch:[{}]/[{}] LR: {:.6f}, Acc: {:.4f}, Loss: {:.4f}'.format(
-                    count_iters,
-                    tta_module.total_iters,
-                    current_lr,
-                    acc_train.item() if isinstance(acc_train, torch.Tensor) else acc_train,
-                    loss_epoch.item() if isinstance(loss_epoch, torch.Tensor) else loss_epoch
-                ))
+        # if count_iters < tta_module.total_iters:
+        acc_train /= tot_samples
+        bacc_train /= tot_samples
+        loss_epoch /= tot_samples
+        current_lr = tta_module.scheduler.get_last_lr()[0]
+        print('Epoch:[{}]/[{}] LR: {:.6f}, Acc: {:.4f}, BAcc: {:.4f}, Loss: {:.4f}'.format(
+            count_iters,
+            tta_module.total_iters,
+            current_lr,
+            acc_train.item() if isinstance(acc_train, torch.Tensor) else acc_train,
+            bacc_train.item() if isinstance(bacc_train, torch.Tensor) else bacc_train,
+            loss_epoch.item() if isinstance(loss_epoch, torch.Tensor) else loss_epoch
+        ))
 
     # when evaluation over the shard of each rank is finished, we must gather the AverageMeters from the different ranks
     print("=> Finished training.")

@@ -81,7 +81,7 @@ def get_lora_parameters(model, bias='none'):
 
 def save_lora(args, list_lora_layers):
     weights = {}
-    for i, layer in enumerate(list_lora_layers):
+    for i, (_, _, _, layer) in enumerate(list_lora_layers):
         layer_weights = {}
         if 'q' in args.params:
             layer_weights['q_proj'] = {

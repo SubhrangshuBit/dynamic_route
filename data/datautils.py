@@ -103,7 +103,6 @@ def prepare_imagenet_classnames(set_id, imagenet_classes):
 
 def prepare_medimeta_classnames(set_id, dataset):
     assert ID_to_DIRNAME[set_id] == 'medimeta'
-
     classnames = []
     if set_id in ['dr_regular', 'dr_uwf']:
         classnames = [v.split(": ")[1].replace('NPDR', 'Nonproliferative Diabetic Retinopathy').replace('PDR', 'Proliferative Diabetic Retinopathy').lower() 
@@ -111,5 +110,6 @@ def prepare_medimeta_classnames(set_id, dataset):
     else:
         classnames = [v.lower() for v in dataset.classes.values()]
 
+    classnames = [v.replace("–", "").replace("  ", " ") for v in classnames]
     assert len(classnames) > 0, "No class names found"
     return classnames

@@ -82,7 +82,6 @@ class ClipWrapper(nn.Module):
             self.tokenize_callable = get_tokenizer(model_name)
         
         self.name = f"CLIP-{arch}"
-        # print("Model arch: \n", clip)
         self.image_encoder = clip.visual
         #TODO: Do we need to build an HFTextEncoder for BiomedCLIP???
         self.text_encoder = TextEncoder(clip, openclip=pretrained!="openai") 
@@ -131,8 +130,9 @@ class ClipWrapper(nn.Module):
                     hard_prompts.append(template.format(cls))
             self.tokenized_descriptions = self.tokenize_callable(hard_prompts).to(self.device)
         else:
-            class_descriptions = [f"{self.hard_prompt} {name}." for name in classnames]
-            print(class_descriptions)
+            class_descriptions = [f"{self.hard_prompt} {name}" for name in classnames]
+            print("=> Prompts with class labels: ")
+            print("\n".join(class_descriptions))
             self.tokenized_descriptions = self.tokenize_callable(class_descriptions).to(self.device)
         
         if self.cache_text_features and hasattr(self, "text_features"):

@@ -23,7 +23,7 @@ class Router(nn.Module):
         self.num_experts = num_experts
         self.hidden_size = hidden_size
         self.routing_map = []
-        self.W: Optional[torch.Tensor] = None  # Routing weights, set by routing algo
+        self.W: dict = {}  # Routing weights, set by routing algo
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def get_routing_mask(self, x):
@@ -55,8 +55,13 @@ class Router(nn.Module):
         for expert in lora_experts:
 
             # Get projection weights of expert
-            A = getattr(getattr(expert, param_name), 'w_lora_A').to(torch.float32)  # (r, out)
-            B = getattr(getattr(expert, param_name), 'w_lora_B').to(torch.float32)  # (out, r)
+            for name, params in expert.named_parameters():
+                if "w_lora_A" in name:
+                    A = params.data.to(torch.float32)  # (r, out)
+                elif "w_lora_B" in name:
+                    B = params.data.to(torch.float32)  # (out, r)
+                else:
+                    continue
 
             # Singular value decomposition
             # --- Experiment-3 --- #
@@ -78,10 +83,16 @@ class Router(nn.Module):
                 else:
                     v1 = v1[:self.hidden_size]
             W.append(v1)
-        self.W = torch.stack(W, dim=0).to(self.device)  # (num_experts, hidden_dim)
+        self.W[param_name] = torch.stack(W, dim=0).to(self.device)  # (num_experts, hidden_dim)
+
+    
+    def get_arrow_weights(self, param_name: str = 'q_proj'):
+        return self.W[param_name]
+    
 
     def forward(self, 
-                x: torch.Tensor
+                x: torch.Tensor,
+                routing_vectors: torch.Tensor=None,
             ) -> torch.Tensor:
         """
         Args:
@@ -92,7 +103,7 @@ class Router(nn.Module):
         # --- Routing mechanism: Arrow --- #
         if self.strategy == 'arrow':
             # Arrow Routing: logits = abs(Wh)
-            logits = torch.einsum('eh,bsh->bse', self.W, x).abs()  # (batch, seq_len, num_experts)
+            logits = torch.einsum('eh,bsh->bse', routing_vectors, x).abs()  # (batch, seq_len, num_experts)
             k = min(self.k, self.num_experts)
             topk = logits.topk(k, dim=-1)
             mask = torch.full_like(logits, float('-inf'))
@@ -103,10 +114,10 @@ class Router(nn.Module):
         
         # --- Routing mechanism: Optimal Transport --- #
         elif self.strategy == "ot":
-            # x: (batch, seq_len, hidden_dim), self.W: (num_experts, hidden_dim)
+            # x: (batch, seq_len, hidden_dim), routing_vectors: (num_experts, hidden_dim)
             batch, seq_len, _ = x.shape
             sinkhorn_dist = SinkhornDistance(eps=0.1, max_iter=100, device=x.device)
-            dist, P, C = sinkhorn_dist(x, self.W)
+            dist, P, C = sinkhorn_dist(x, routing_vectors)
             # print("Sinkhorn distance: {:.3f} of shape {}".format(dist.item(), dist.size()))
             # print("Coupling matrix: {} of shape {}".format(P, P.size()))
             # Use coupling matrix as the probabilities
@@ -116,8 +127,7 @@ class Router(nn.Module):
         
         # --- Routing mechanism: Uniform --- #
         elif self.strategy == 'uniform':
-            # For uniform routing, assign equal probability to each expert for every token.
-            batch, seq_len, hidden_dim = x.shape
+            batch, seq_len, _ = x.shape
             probs = torch.full((batch, seq_len, self.num_experts),
                                1.0 / self.num_experts,
                                device=x.device, 
@@ -226,6 +236,9 @@ class MultiLoRALayer(nn.Module):
                         continue
                     setattr(self.base_layer, proj_name, proj)
                     # Now q_proj, k_proj, v_proj, proj are available on self.base_layer
+
+            # Cache the routing vectors
+            self.router.set_arrow_weights(self.lora_experts, param_name=proj_name)
         
         self.scaled_dot_product_attention = F.scaled_dot_product_attention
 
@@ -275,32 +288,34 @@ class MultiLoRALayer(nn.Module):
         # if routing_mask is None:
         #     routing_mask = self.router.get_routing_mask(query.transpose(1, 0))
         # --------------------------------------------------- #
+        # --- Experiment - 3: SVD(Base layer + Projection layer) --- #
+        # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
+        # self.router.set_arrow_weights(self.lora_experts, base_layer_weight, param_name=proj_name)
+        # ---------------------------------------------------------- #
+        # --- Experiment - 1: One adapter for all tokens --- #
+        # def select_one_expert_for_all_tokens(weights):
+        #     # Step 1: Aggregate the weights across seq_len (dim=1)
+        #     expert_scores = weights.sum(dim=1)  # shape: (batch, num_experts)
+        #     # Step 2: Choose the expert with max aggregated weight for each batch
+        #     best_expert = expert_scores.argmax(dim=-1)  # shape: (batch,)
+        #     # Step 3: Create binary mask
+        #     batch_size, seq_len, num_experts = weights.shape
+        #     binary_mask = torch.zeros_like(weights, dtype=torch.int)
+        #     for b in range(batch_size):
+        #         binary_mask[b, :, best_expert[b]] = 1
+        #     return binary_mask
+        # bin_routing_mask = select_one_expert_for_all_tokens(routing_mask)
+        # weights = bin_routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
+        # ---------------------------------------------------------- #
 
         # Merge LoRA weights based on routing
         def merge_proj(proj_name, x):
             # Generate the routing mask
             if self.router.strategy in ["arrow", "ot"]:
-                self.router.set_arrow_weights(self.lora_experts, param_name=proj_name)
-                # --- Experiment - 3: SVD(Base layer + Projection layer) --- #
-                # base_layer_weight = getattr(getattr(self.base_layer, proj_name), "weight").to(x.device)
-                # self.router.set_arrow_weights(self.lora_experts, base_layer_weight, param_name=proj_name)
-                # ---------------------------------------------------------- #
-            routing_mask = self.router.forward(x.transpose(0, 1))  # (batch, seq_len, num_experts)
-            # --- Experiment - 1: One adapter for all tokens --- #
-            # def select_one_expert_for_all_tokens(weights):
-            #     # Step 1: Aggregate the weights across seq_len (dim=1)
-            #     expert_scores = weights.sum(dim=1)  # shape: (batch, num_experts)
-            #     # Step 2: Choose the expert with max aggregated weight for each batch
-            #     best_expert = expert_scores.argmax(dim=-1)  # shape: (batch,)
-            #     # Step 3: Create binary mask
-            #     batch_size, seq_len, num_experts = weights.shape
-            #     binary_mask = torch.zeros_like(weights, dtype=torch.int)
-            #     for b in range(batch_size):
-            #         binary_mask[b, :, best_expert[b]] = 1
-            #     return binary_mask
-            # bin_routing_mask = select_one_expert_for_all_tokens(routing_mask)
-            # weights = bin_routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
-            # ---------------------------------------------------------- #
+                routing_vectors = self.router.get_arrow_weights(param_name=proj_name)
+            else:
+                routing_vectors = None
+            routing_mask = self.router.forward(x.transpose(0, 1), routing_vectors)  # (batch, seq_len, num_experts)
             weights = routing_mask.transpose(0, 1).unsqueeze(-1).unsqueeze(-1)  # (seq_len, batch, num_experts, 1, 1) 
 
             # Low-rank adapters of each projection layer (W_q, W_k, W_v or W_out)            

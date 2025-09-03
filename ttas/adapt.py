@@ -17,7 +17,6 @@ class Adapt(BaseTTAModule):
         self.name = "Adapt"
         self.total_iters = kwargs.get("n_iters")
         self.routing_map = {}
-        self.pc_sim_reg_loss = {}
         self.set_hyperparams(**kwargs)
         self.prepare_model(*args, **kwargs)
         self.apply_lora()
@@ -155,19 +154,21 @@ class Adapt(BaseTTAModule):
             self.use_multi_lora = False
             for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
                 if isinstance(submodule, tvis.Attention):
-                    lora_mod = TiMMViTAttentionLoRA(submodule,
-                                                    enable_lora=self.params,
-                                                    r=self.rank,
-                                                    lora_alpha=self.alpha,
-                                                    dropout_rate=self.dropout
-                                                )
+                    lora_mod = TiMMViTAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
                 elif isinstance(submodule, nn.MultiheadAttention):
-                    lora_mod = PlainMultiheadAttentionLoRA(submodule,
-                                                           enable_lora=self.params,
-                                                           r=self.rank,
-                                                           lora_alpha=self.alpha,
-                                                           dropout_rate=self.dropout
-                                                        )
+                    lora_mod = PlainMultiheadAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
                 setattr(block, name, lora_mod)
                 self.list_lora_layers[i] = (block, name, submodule, lora_mod)
             print("Initialized single LoRA expert per attention layer (training from scratch).")
@@ -203,19 +204,21 @@ class Adapt(BaseTTAModule):
             # Single-LoRA: use PlainMultiheadAttentionLoRA as before
             for i, (block, name, submodule, _) in enumerate(self.list_lora_layers):
                 if isinstance(submodule, tvis.Attention):
-                    lora_mod = TiMMViTAttentionLoRA(submodule,
-                                                    enable_lora=self.params,
-                                                    r=self.rank,
-                                                    lora_alpha=self.alpha,
-                                                    dropout_rate=self.dropout
-                                                )
+                    lora_mod = TiMMViTAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
                 elif isinstance(submodule, nn.MultiheadAttention):
-                    lora_mod = PlainMultiheadAttentionLoRA(submodule,
-                                                           enable_lora=self.params,
-                                                           r=self.rank,
-                                                           lora_alpha=self.alpha,
-                                                           dropout_rate=self.dropout
-                                                        )
+                    lora_mod = PlainMultiheadAttentionLoRA(
+                        submodule,
+                        enable_lora=self.params,
+                        r=self.rank,
+                        lora_alpha=self.alpha,
+                        dropout_rate=self.dropout
+                    )
                 else:
                     raise ValueError("Not implemented.")
                 # Load weights for this layer
@@ -233,20 +236,22 @@ class Adapt(BaseTTAModule):
                 lora_experts = []
                 for expert_idx, expert_weights in enumerate(self.lora_modules):
                     if isinstance(submodule, tvis.Attention):
-                        lora_mod = TiMMViTAttentionLoRA(submodule,
-                                                        enable_lora=self.params,
-                                                        r=self.rank,
-                                                        lora_alpha=self.alpha,
-                                                        dropout_rate=self.dropout
-                                                    )
+                        lora_mod = TiMMViTAttentionLoRA(
+                            submodule,
+                            enable_lora=self.params,
+                            r=self.rank,
+                            lora_alpha=self.alpha,
+                            dropout_rate=self.dropout
+                        )
                         hidden_size = submodule.qkv.in_features
                     elif isinstance(submodule, nn.MultiheadAttention):                    
-                        lora_mod = PlainMultiheadAttentionLoRA(submodule,
-                                                               enable_lora=self.params,
-                                                               r=self.rank,
-                                                               lora_alpha=self.alpha,
-                                                               dropout_rate=self.dropout
-                                                            )
+                        lora_mod = PlainMultiheadAttentionLoRA(
+                            submodule,
+                            enable_lora=self.params,
+                            r=self.rank,
+                            lora_alpha=self.alpha,
+                            dropout_rate=self.dropout
+                        )
                         hidden_size = submodule.embed_dim
                     else:
                         raise ValueError("Not implemented")
