@@ -9,6 +9,7 @@ results/
 experts/
 ckpts/
 archive/
+wandb/
 
 # files
 task.qsub

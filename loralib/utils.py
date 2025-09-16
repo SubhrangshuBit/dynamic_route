@@ -121,9 +121,9 @@ def save_lora(args, list_lora_layers):
 
     # to manage names like ViT-B/16
     backbone = args.arch.replace('/', '').replace('-', '').lower()
-    save_dir = f'./ckpts/{backbone}/{args.set_id}/{args.dataset_mode}/{args.k_shot}shots/seed{args.seed}'
+    save_dir = f'./results/rough/{backbone}/{args.set_id}/{args.dataset_mode}/seed{args.seed}'
     os.makedirs(save_dir, exist_ok=True)
 
     save_path = f'{save_dir}/{backbone}_LoRA.pt'
     torch.save(save_data, save_path)
-    print(f'LoRA weights saved to {save_path}')
+    print(f'=>LoRA weights saved to {save_path}')

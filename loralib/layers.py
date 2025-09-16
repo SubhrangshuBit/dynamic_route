@@ -333,6 +333,9 @@ class Conv3d(nn.Conv3d, LoRALayer):
 
 
 class PlainMultiheadAttentionLoRA(nn.Module):
+    # Class variable to store all layer logits
+    layer_logits = {}
+    
     def __init__(
             self,
             existing_mha: nn.MultiheadAttention,
@@ -343,11 +346,13 @@ class PlainMultiheadAttentionLoRA(nn.Module):
             **kwargs
         ):
         super().__init__()
+        self.layer_id = len(PlainMultiheadAttentionLoRA.layer_logits)
+        PlainMultiheadAttentionLoRA.layer_logits[self.layer_id] = None
         
         self.dropout = 0 # this module is not used to retrain the main block
-        self.embed_dim = existing_mha.embed_dim
         self.kdim = existing_mha.kdim
         self.vdim = existing_mha.vdim
+        self.embed_dim = existing_mha.embed_dim
         self._qkv_same_embed_dim = existing_mha._qkv_same_embed_dim
         self.num_heads = existing_mha.num_heads
         self.batch_first = existing_mha.batch_first
@@ -462,6 +467,20 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         k = self.k_proj(key)
         v = self.v_proj(value)
 
+        # Compute and store logits for each layer
+        # with torch.no_grad():  # Compute logits without gradient computation
+        _, s, vh = torch.linalg.svd(self.q_proj.weight.to(torch.float32))
+        # Use the first singular vector as the weight representative
+        v1 = vh[:, 0]  # (out,)
+        # Compute alignment between query and weight representative
+        # idx = torch.randint(0, query.size(0), (1,), dtype=torch.int32).to(v1.device)  # shape (1,)
+        # avg_query = torch.index_select(query, dim=0, index=idx)
+        # avg_query = F.normalize(query.mean(dim=0), dim=-1)
+        cls_emb = query[0, :, :].to(v1.device)  # shape (1,)
+        logits =  F.cosine_similarity(v1, cls_emb, dim=-1).abs()  # (batch_size,)
+        # Store logits with proper detachment and move to CPU if needed
+        self.__class__.layer_logits[self.layer_id] = logits#.detach().cpu()
+
         attn_mask = F._canonical_mask(
             mask=attn_mask,
             mask_name="attn_mask",
@@ -509,7 +528,7 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         attn_output = attn_output.view(tgt_len, bsz, attn_output.size(1))
         if self.batch_first and is_batched:
             return attn_output.transpose(1, 0), None
-        return attn_output, None 
+        return attn_output, None
 
     def train(self, mode: bool = True):
         super().train(mode)
@@ -520,9 +539,27 @@ class PlainMultiheadAttentionLoRA(nn.Module):
             key: torch.Tensor,
             value: torch.Tensor,
             **kwargs):
-        
+        return self.forward_module(query, key, value, **kwargs)
+    
+    @classmethod
+    def get_all_logits(cls):
+        """Return all stored logits from all layers"""
+        # Filter out None values and return only valid logits
+        valid_logits = {layer_id: logits for layer_id, logits in cls.layer_logits.items() 
+                       if logits is not None}
+        return valid_logits if valid_logits else None
+    
+    @classmethod
+    def clear_logits(cls):
+        """Clear stored logits from all layers"""
+        # Reset all layer logits to None
+        for layer_id in cls.layer_logits:
+            cls.layer_logits[layer_id] = None
 
-        return self.forward_module(query, key, value, **kwargs) 
+    @classmethod
+    def reset_logits(cls):
+        "Clean the logits variable"
+        cls.layer_logits = {}
         
 
 

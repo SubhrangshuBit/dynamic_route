@@ -29,10 +29,7 @@ ID_to_DIRNAME = {
 def build_dataset(set_id, transform, data_root, 
                   mode='id', 
                   split="test",
-                  few_shot=None,
-                  seed=0,
                   ):
-    #TODO: Add few-shot capability in imagenet dataset
     if set_id == 'I':
         # ImageNet validation set
         testdir = os.path.join(os.path.join(data_root, ID_to_DIRNAME[set_id]), 'val')
@@ -51,8 +48,6 @@ def build_dataset(set_id, transform, data_root,
                            task_name=' '.join(mode.split('_')),  # DR level
                            transform=transform,
                            split=split,
-                           n_shots=few_shot,
-                           few_shot_seed=seed,
                            )
     # oasis3
     elif set_id == 'oasis3':

@@ -173,7 +173,8 @@ class ClipWrapper(nn.Module):
         # encode images (you don't need gradients if you only learn the textual prompts)
         cm = torch.no_grad if self.freeze_vision else nullcontext
         with cm():
-            image_features = self.get_image_features(image)
+            image_features = self.image_encoder(image.type(self.dtype))
+            image_features = image_features / image_features.norm(dim=-1, keepdim=True)
 
         # encode texts
         cm = torch.no_grad if self.freeze_text else nullcontext

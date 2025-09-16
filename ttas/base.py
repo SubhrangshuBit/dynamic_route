@@ -44,11 +44,12 @@ class BaseTTAModule(nn.Module):
             self.model.reset_classnames(classnames)
 
         self.classnames = classnames
-        # Count images per class
-        class_counts = {cls: 0 for cls in list(dataset.classes.values())}
-        for _, label in dataset:
-            class_counts[dataset.classes[label.item()]] += 1
-        self.balanced_weights = torch.tensor(list(class_counts.values()))/dataset.info["splits_num_samples"][dataset.split]
+        if ID_to_DIRNAME[set_id] == 'medimeta':
+            # Count images per class
+            class_counts = {cls: 0 for cls in list(dataset.classes.values())}
+            for _, label in dataset:
+                class_counts[dataset.classes[label.item()]] += 1
+            self.balanced_weights = torch.tensor(list(class_counts.values()))/dataset.info["splits_num_samples"][dataset.split]
 
 
 def confidence_filter(logits: torch.Tensor, probs: torch.Tensor, top:float, return_idx: bool=False):

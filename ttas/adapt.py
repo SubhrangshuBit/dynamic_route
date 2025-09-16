@@ -18,14 +18,14 @@ class Adapt(BaseTTAModule):
         self.total_iters = kwargs.get("n_iters")
         self.routing_map = {}
         self.set_hyperparams(**kwargs)
+        print("=> Hyperparameters: {}".format(self.get_hyperparams()))
         self.prepare_model(*args, **kwargs)
         self.apply_lora()
         self.load_lora(**kwargs)
         if not kwargs.get("eval"):
-            self.prepare_optimizer(**kwargs)
             self._mark_only_lora_as_trainable()
+            self.prepare_optimizer(**kwargs)
             self.print_trainable_parameters()
-        print("=> Hyperparameters: {}".format(self.get_hyperparams()))
 
 
     def set_hyperparams(self, **kwargs):
@@ -33,6 +33,7 @@ class Adapt(BaseTTAModule):
         self.num_views: int=kwargs.get("num_views", 64)
         self.gamma: float=0.3
         # LoRA
+        self.lr: float=kwargs.get("lr", 2e-4)
         self.position: str = kwargs.get("position", "")
         self.params: list[str] = kwargs.get("params", [])
         self.rank: int = kwargs.get("r", 0)
@@ -187,7 +188,7 @@ class Adapt(BaseTTAModule):
                 raise ValueError(f"alpha mismatch: expected {self.alpha}, found {metadata['alpha']}")
             if metadata['encoder'] != self.encoder:
                 raise ValueError(f"Encoder mismatch: expected {self.encoder}, found {metadata['encoder']}")
-            if metadata['params'] != self.params:
+            if metadata['params'] != self.params and metadata['params'].split(" ") != self.params:
                 raise ValueError(f"Params mismatch: expected {self.params}, found {metadata['params']}")
             if metadata['position'] != self.position:
                 raise ValueError(f"Position mismatch: expected {self.position}, found {metadata['position']}")            
