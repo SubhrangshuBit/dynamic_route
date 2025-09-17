@@ -3,13 +3,12 @@
 # Define arrays for parameters
 set_ids=("dr_regular" "dr_uwf" "fundus" "glaucoma" "bus"  "mammo_calc" "mammo_mass") # 
 dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case_category" "pathology" "pathology") # 
-architectures=("ViT-B/16" "biomedclip") # "ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip"
+architectures=("ViT-B/16") # "ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip"
 tuners=("Adapt") # "Zero"
-routers=("uniform" "arrow" "ot") # "uniform" "arrow" "ot" "oneshot"
+routers=(oneshot) # "uniform" "arrow" "ot" "oneshot"
 num_views=(1) # 1 2 4 8 16 32
-seeds_zero=(0)
 seeds_adapt=(0 1 2)
-seeds_zeroshot=(0)
+
 
 # Loop through each dataset configuration
 for i in "${!set_ids[@]}"; do
@@ -40,7 +39,10 @@ for i in "${!set_ids[@]}"; do
                 if [ "$tuner" = "Adapt" ]; then
                     for router in "${routers[@]}"; do
                         for seed in "${seeds[@]}"; do
-                            echo "Running: set_id=$set_id, dataset_mode=$dataset_mode, arch=$arch, tuner=$tuner, router=$router, seed=$seed, num_views=$n_views"
+                            echo "Running experiment:"
+                            echo "Dataset: set_id=$set_id, dataset_mode=$dataset_mode"
+                            echo "Model: arch=$arch, tuner=$tuner, pretrained=$pretrained_arg"
+                            echo "Config: seed=$seed, num_views=$n_views, router: $router"
                             python run.py \
                                 --ctx_init "a_photo_of_a" \
                                 --set_id "$set_id" \
@@ -50,10 +52,10 @@ for i in "${!set_ids[@]}"; do
                                 --pretrained "$pretrained_arg" \
                                 --seed "$seed" \
                                 --eval 1 \
-                                --route 1 \
+                                --route 0 \
                                 --routing_strategy "$router" \
                                 --num_views "$n_views" \
-                                --results_dir "./results/$tuner/$router"
+                                --results_dir "./results/$tuner/$router/domain_loss/"
                         done
                     done
                 else

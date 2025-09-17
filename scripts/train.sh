@@ -6,20 +6,13 @@ dataset_modes=("DR_level" "DR_level" "disease_presence" "Glaucoma_suspect" "case
 architectures=("ViT-B/16") # "ViT-B/16" "ViT-B/32" "biomedclip" "pubmedclip"
 tuners=("Adapt")
 num_views=(1)
-seeds_adapt=(0)
-
-# Create base results directory if it doesn't exist
-mkdir -p "./results/rough"
+seeds_adapt=(0 1 2)
 
 # Loop through each dataset configuration
 for i in "${!set_ids[@]}"; do
     set_id="${set_ids[i]}"
     dataset_mode="${dataset_modes[i]}"
-    
-    # Create dataset specific results directory
-    results_dir="./results/rough/${set_id}"
-    mkdir -p "$results_dir"
-    
+
     # Loop through architectures
     for arch in "${architectures[@]}"; do
         # Set pretrained argument based on architecture
@@ -49,7 +42,7 @@ for i in "${!set_ids[@]}"; do
                             --seed "$seed" \
                             --num_views "$n_views" \
                             --eval 0 \
-                            --results_dir "$results_dir" \
+                            --results_dir "./results/$tuner/domain_loss/" \
                             --n_iters 1000
 
                         if [ $? -ne 0 ]; then

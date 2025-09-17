@@ -477,9 +477,9 @@ class PlainMultiheadAttentionLoRA(nn.Module):
         # avg_query = torch.index_select(query, dim=0, index=idx)
         # avg_query = F.normalize(query.mean(dim=0), dim=-1)
         cls_emb = query[0, :, :].to(v1.device)  # shape (1,)
-        logits =  F.cosine_similarity(v1, cls_emb, dim=-1).abs()  # (batch_size,)
+        logits = (1 - F.cosine_similarity(v1, cls_emb, dim=-1, eps=1e-8)).abs()  # (batch_size,)
         # Store logits with proper detachment and move to CPU if needed
-        self.__class__.layer_logits[self.layer_id] = logits#.detach().cpu()
+        self.__class__.layer_logits[self.layer_id] = logits
 
         attn_mask = F._canonical_mask(
             mask=attn_mask,

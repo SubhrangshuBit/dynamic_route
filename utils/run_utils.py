@@ -12,8 +12,8 @@ def router(args):
     experts = []
     backbone = args.arch.replace('/', '').replace('-', '').lower()
     save_dir = f'./experts/{backbone}/'
-    # load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/Noneshots/seed{args.seed}/{backbone}_LoRA.pt'
-    load_path = f'{save_dir}/dr_regular/DR_level/Noneshots/seed{args.seed}/{backbone}_LoRA.pt'
+    load_path = f'{save_dir}/{args.set_id}/{args.dataset_mode}/Noneshots/seed{args.seed}/{backbone}_LoRA.pt'
+    # load_path = f'{save_dir}/dr_regular/DR_level/Noneshots/seed{args.seed}/{backbone}_LoRA.pt'
     
     # LoRA
     if args.route == 1:
@@ -100,7 +100,7 @@ def train_adapt(train_loader, tta_module, args):
             # Add the domain loss components
             domain_loss = torch.stack([v for v in attention_logits.values()]).sum() / len(attention_logits)
             # combine loss
-            total_loss = loss - args.lambda_val*domain_loss
+            total_loss = loss + args.lambda_val*domain_loss
             # Clear logits for next iteration
             PlainMultiheadAttentionLoRA.clear_logits()
             

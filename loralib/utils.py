@@ -121,7 +121,7 @@ def save_lora(args, list_lora_layers):
 
     # to manage names like ViT-B/16
     backbone = args.arch.replace('/', '').replace('-', '').lower()
-    save_dir = f'./results/rough/{backbone}/{args.set_id}/{args.dataset_mode}/seed{args.seed}'
+    save_dir = f'./experts/domain_loss/{backbone}/{args.set_id}/{args.dataset_mode}/seed{args.seed}'
     os.makedirs(save_dir, exist_ok=True)
 
     save_path = f'{save_dir}/{backbone}_LoRA.pt'

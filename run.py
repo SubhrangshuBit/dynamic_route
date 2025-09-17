@@ -327,7 +327,7 @@ if __name__ == '__main__':
         parser.add_argument("--eval", default=1, type=int, choices=[0, 1])
         parser.add_argument('--n_iters', default=500, type=int)
         parser.add_argument('--batch_size', default=32, type=int)
-        parser.add_argument('--lambda_val', default=1, type=float)
+        parser.add_argument('--lambda_val', default=0.5, type=float)
 
         # data parameters
         from data.datautils import ID_to_DIRNAME
@@ -337,7 +337,7 @@ if __name__ == '__main__':
 
         # hardware arguments
         parser.add_argument('--gpu', default=0, type=int, help='GPU id to use.')
-        parser.add_argument('--results_dir', type=str, default='./results/rough', help='directory to save results')
+        parser.add_argument('--results_dir', type=str, default='./results', help='directory to save results')
         parser.add_argument('-j', '--workers', default=6, type=int, metavar='N', help='number of data loading workers (default: 8)')
 
         # development arguments
