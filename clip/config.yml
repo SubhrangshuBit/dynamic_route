@@ -6,10 +6,3 @@ pmcclip : {
 }
 biomedclip: 'hf-hub:microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224'
 pubmedclip: 'https://huggingface.co/sarahESL/PubMedCLIP/resolve/main/PubMedCLIP_ViT32.pth'
-
-# This is my Hugging Face `read` and `write` tokens. Please replace it to yours.
-# `read` token: for downloading models
-# `write` token: for uploading your models to Hugging Face
-# For your information: https://huggingface.co/settings/tokens
-hf_read_token : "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"  # Hugging Face `read` Token
-hf_write_token : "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"  # Hugging Face `write` Token

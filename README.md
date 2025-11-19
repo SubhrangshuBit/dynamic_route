@@ -1,2 +1,1 @@
-# gzs
-Generalized Zero-Shot routing in OOD medical imaging
+# Model Merging with SVD

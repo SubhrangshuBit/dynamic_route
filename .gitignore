@@ -1,17 +1,11 @@
-# data
-datasets/
-
-# cache
-__pycache__
-
-# results
-results/
-experts/
-ckpts/
-archive/
+# Cache directories
+__pycache__/
 wandb/
 
-# files
-task.qsub
+# Experiments
 explore.ipynb
-*.o*
+experiments/
+results/
+
+# Checkpoints
+*.pt
