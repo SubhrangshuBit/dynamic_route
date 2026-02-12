@@ -1,0 +1,22 @@
+_target_: models.qwenvldict.QwenVLDictPipeline
+_partial_: false
+_recursive_: false
+cfg:
+  visionmodel: ~
+  llm: ${llm.qwen}
+  num_tokens: 64
+  context: ~
+  use_modality_prompt: ~
+  modality_prompt_template: ~
+  prompt_pool: ~
+  system_prompt: ~
+  default_fixed_prompt: ~
+  prompt_strategy: ~
+  use_system_prompt: ~
+  img_modal: ${dataset.cfg.img_modal}
+  img_size: ${dataset.cfg.img_size}
+  as_video: false
+  max_frames: 16
+  grid_slices: 32
+  axis: 0
+  grid_cols: 4

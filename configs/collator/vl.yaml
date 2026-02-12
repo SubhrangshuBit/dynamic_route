@@ -1,0 +1,9 @@
+_target_: data.sft_dataset.VLDataCollatorForPipeline
+_partial_: true
+instruction: "Please analyze the MRI scans and summarize your observations per modality."
+add_context: true
+img_modal: ${dataset.cfg.img_modal}
+img_size: ${dataset.cfg.img_size}
+use_modality_prompt: ${pipeline.cfg.use_modality_prompt}
+modality_prompt_template: ${pipeline.cfg.modality_prompt_template}
+max_length: 512

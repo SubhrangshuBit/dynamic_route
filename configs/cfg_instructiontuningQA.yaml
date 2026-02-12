@@ -1,0 +1,120 @@
+defaults:
+  - train: default.yaml
+  - pipeline: qwenvlnativeQA.yaml
+  - visionmodel@pipeline.cfg.visionmodel: m2ftrans.yaml
+  - llm@pipeline.cfg.llm: qwen.yaml
+  - optimizer: adamw.yaml
+  - scheduler: warmup_poly.yaml
+  - dataset: nacc.yaml
+  - collator: jsonvl.yaml
+  - logging: no.yaml
+  - hardware: default.yaml
+  - eval: gen_metrics.yaml
+  - trainer: sft.yaml
+  - _self_
+
+optimizer: ???
+test: True
+
+logging:
+  wandb:
+    log_freq: 1
+
+train:
+  num_epochs: 100
+  batch_size: 2
+  accum_iter: 1
+  seed: 42
+  iter_per_epoch: 200
+  grad_clip: True
+  noamp: False
+  sampling: "none"
+  checkpoint_key: "model_state_dict"
+
+collator:
+  loadQA: True
+
+pipeline:
+  cfg:
+    num_tokens: 64
+    context: ["AGE","SEX"]
+    prompt_pool: []
+    use_system_prompt: True
+    system_prompt: |
+      You are an expert neuroradiologist.
+
+      You answer questions about brain MRI studies using only the information explicitly stated in the provided text.
+      Follow the question's instructions exactly.
+
+      General rules:
+      - Base your answer strictly on the given information.
+      - Do not infer or add new findings.
+      - Use precise medical terminology.
+      - Output only the final answer.
+      - Do not explain your reasoning.
+      - Do not repeat the question.
+      - Do not generate reports or tags like </REPORT>.
+    qa_prompts:
+      Factual_QA: "Answer using a complete sentence."
+
+      Yes_No_QA: 'Answer only: "Yes" or "No".'
+
+      Multiple_Choice_QA: 'Answer only with the option letter (e.g., "A", "B", "C", "D").'
+
+      Classification: >
+        Answer only with the requested category word
+        (e.g., "Normal", "Abnormal", "Atrophic", "Preserved").
+
+      True_False: 'Answer only: "True" or "False".'
+
+      Extraction: "Extract and return only the exact relevant phrase from the sentence."
+
+      Opposite_Statement_Contradiction: >
+        Answer only: "Yes" or "No" depending on whether the statement
+        matches the findings.
+
+      Fill_in_the_Blank: "Return only the missing word(s), no full sentence."
+
+      Cloze_Masked_Word: "Return only the masked word(s)."
+
+      Sentence_Completion: "Return only the missing phrase, not the full sentence."
+
+      Minimal_Pair_Discrimination: "Answer only with the correct option letter."
+
+      Choice_Verification: "Answer only with the correct option letter."
+
+    default_fixed_prompt: "Answer the following question based only on the provided information. Output only the final answer."
+    prompt_strategy: "fixed"
+    use_modality_prompt: False
+    modality_prompt_template: null
+    llm:
+      name: "Qwen/Qwen3-VL-2B-Instruct"
+      use_lora: False
+      lora_rank: 16
+      lora_alpha: 128
+      lora_dropout: 0.1
+      # LLM-only (default):
+      lora_target_modules: ["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"]
+      # Vision blocks (Qwen3VLVisionBlock attn + mlp in all 24 blocks):
+      # lora_target_modules: ["attn.qkv","attn.proj","linear_fc1","linear_fc2"]
+      lora_bias: "none"
+      load_in_4bit: False
+      load_in_8bit: False
+      attn_implementation: "eager" #"flash_attention_2"
+      llm_int8_skip_modules: null
+      gradient_checkpointing: True
+      dtype: "bfloat16"
+    visionmodel:
+      cfg:
+        labels: null
+        num_cls: 1
+        classifier: null
+        img_size: 128
+
+hydra:
+  job_logging:
+    root:
+      level: ERROR
+    handlers:
+      console:
+        level: ERROR

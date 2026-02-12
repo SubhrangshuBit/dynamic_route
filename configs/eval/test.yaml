@@ -1,0 +1,7 @@
+batch_size: 1 ## to be set automatically 
+write_raw_score: true
+suffix: "_best"
+save_path: ~
+combination: ~
+apply_mask: ~
+wandb_artifact: ~

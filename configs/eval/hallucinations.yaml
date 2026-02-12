@@ -1,0 +1,32 @@
+defaults:
+  - gen_metrics
+  - _self_
+
+hallucinations:
+  run_generation: true
+  run_detection: true
+  resume: true
+
+  # Where to write outputs (Hydra run dir by default)
+  out_dir: ${trainer.args.output_dir}
+
+  # Filenames within out_dir
+  baseline_csv_name: preds_baseline.csv
+  ablation_csv_template: preds_ablate_{FAMILY}.csv
+  reports_jsonl: reports_store.jsonl
+  hallucinations_csv: hallucinations.csv
+  summary_json: summary.json
+
+  # Which modality families to ablate / detect
+  families: ["DIFFUSION","SUSCEPTIBILITY","POST_CONTRAST_T1","VASCULAR","DCE","BSSFP"]
+
+  family_map:
+    POST_CONTRAST_T1: ["T1CE"]
+    DIFFUSION: ["DWI", "ADC", "DTI"]
+    SUSCEPTIBILITY: ["SWI", "T2_STAR"]
+    VASCULAR: ["MRA", "MRV"]
+    DCE: ["DCE_PITUITARY"]
+    BSSFP: ["BSSFP"]
+
+  ablation:
+    drop_ablated_volumes: true

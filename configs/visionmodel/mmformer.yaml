@@ -1,0 +1,18 @@
+_target_: models.mmformer.mmFormer
+cfg:
+  arch: mmFormer
+  classifier: ConvClassifierNorm
+  cls_layers: 2
+  conv_dims: 8
+  transformer_dims: 512
+  num_heads: 8
+  mlp_dim: 4096
+  depth: 1
+  dropout_rate: 0.1946634841787338
+  proj_drop: 0.1946634841787338
+  img_size: 64
+  patch_size: 4
+  modal: ["T1", "FLAIR"]
+  labels: ["IMAGEVIDENCE"]
+  num_cls: ~
+  fusion_type: ~

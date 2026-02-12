@@ -1,0 +1,28 @@
+name: "Qwen/Qwen3-VL-2B-Instruct"
+ckpt_path: null
+max_new_tokens: ~
+temperature: ~
+top_k: ~
+no_repeat_ngram_size: ~
+use_lora: ~
+lora_rank: ~
+lora_alpha: ~
+lora_dropout: ~
+lora_target_modules: ~
+lora_bias: ~
+use_semantic_early_stop: ~
+semantic_window: ~
+semantic_threshold: ~
+load_in_4bit: ~
+load_in_8bit: ~
+llm_int8_skip_modules: ~
+dtype: ~
+attn_implementation: "eager" #"flash_attention_2" #"sdpa"
+params:
+  tensor_parallel_size: 1
+  # max_model_len: 262144
+  dtype: "half"
+  tokenizer:
+    use_fast: false
+    padding_side: "left"
+    model_max_length: 262144

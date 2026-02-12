@@ -1,0 +1,18 @@
+_target_: models.vision.m2ftrans.M2FTransv2
+cfg:
+  arch: M2FTransv2
+  classifier: ConvClassifierNorm
+  cls_layers: 2
+  conv_dims: 16
+  transformer_dims: ~
+  num_heads: 8
+  mlp_dim: 4096
+  depth: 3
+  dropout_rate: 0.1
+  proj_drop: 0.
+  img_size: 64
+  patch_size: 4
+  modal: ${dataset.cfg.img_modal}
+  labels: ~
+  num_cls: 4
+  fusion_type: ~

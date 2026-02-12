@@ -5,21 +5,18 @@ cfg:
   name: "ADNI"
   test_name: "ADNI"
   img_size: 128
-  img_labels: ["CVA.NUMBER","CVA.TYPE","SIZE","CVA.LOCATION","SIDE","FINDINGS"]
-  diag_labels: ["Group"]
-  demo: 
-    - "Age"
-    - "Sex"
-  train_path: null
+  labels: ["CVA.NUMBER","CVA.TYPE","SIZE","CVA.LOCATION","SIDE"]
+  context: ["Age","Sex"]
+  train_path: null #"/projectnb/ivc-ml/dlteif/neurovlm/data/ADNI_imgfindingsCleaned.csv"
   val_path: null
   test_path: "/projectnb/vkolagrp/projects/neurovlm/data/ADNI_imgfindings.csv"
   inflate: False
   stripped: ""
-  img_modal: ["T1","T1ce","T2","FLAIR","T2_STAR","SWI","DWI","DTI","MRA","PDw","ADC","OTHER"]
-  acq_type: ["2D","3D","unknown"]
+  img_modal: ["T1","FLAIR"] #["T1","T1ce","T2","FLAIR","SWI","Diffusion","T2_STAR","DWI","DTI"] #
+  acq_type: ["2D","3D"]
   exclude: null
   load_segmentations: ~
   apply_mask: null
   random_masking: "none"
-  split_ratio: 0.8
-  seed: 42
+  split_ratio: 0.6
+  seed: ~

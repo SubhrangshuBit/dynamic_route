@@ -1,0 +1,303 @@
+train:
+  batch_strategy: None
+  resume_train: false
+  resume_model: null
+  checkpoint_key: model_state_dict
+  noamp: false
+  grad_clip: true
+  max_grad_norm: 1.0
+  batch_size: 2
+  accum_iter: 1
+  num_epochs: 100
+  iter_per_epoch: 200
+  start_epoch: null
+  debug: true
+  deterministic: true
+  seed: 42
+  logdir: null
+  sampling: none
+  smote_strategy: null
+  augment: none
+  tps_prob: 0.0
+  criterion: CE
+  label_smoothing: 0.0
+  cont_lambda: 0.2
+  cont_alpha: null
+  cont_beta: null
+  region_fusion_start_epoch: 0
+pipeline:
+  _target_: models.qwenvldict.QwenVLDictQAPipeline
+  _partial_: false
+  _recursive_: false
+  cfg:
+    visionmodel:
+      _target_: models.vision.m2ftrans.M2FTransv2
+      cfg:
+        arch: M2FTransv2
+        classifier: null
+        cls_layers: 2
+        conv_dims: 16
+        transformer_dims: null
+        num_heads: 8
+        mlp_dim: 4096
+        depth: 3
+        dropout_rate: 0.1
+        proj_drop: 0.0
+        img_size: 128
+        patch_size: 4
+        modal: ${dataset.cfg.img_modal}
+        labels: null
+        num_cls: 1
+        fusion_type: null
+    llm:
+      name: Qwen/Qwen3-VL-2B-Instruct
+      ckpt_path: null
+      max_new_tokens: null
+      temperature: null
+      top_k: null
+      no_repeat_ngram_size: null
+      use_lora: false
+      lora_rank: 16
+      lora_alpha: 128
+      lora_dropout: 0.1
+      lora_target_modules:
+      - q_proj
+      - k_proj
+      - v_proj
+      - o_proj
+      - gate_proj
+      - up_proj
+      - down_proj
+      lora_bias: none
+      use_semantic_early_stop: null
+      semantic_window: null
+      semantic_threshold: null
+      load_in_4bit: false
+      load_in_8bit: false
+      llm_int8_skip_modules: null
+      dtype: bfloat16
+      attn_implementation: eager
+      params:
+        tensor_parallel_size: 1
+        dtype: half
+        tokenizer:
+          use_fast: false
+          padding_side: left
+          model_max_length: 262144
+      gradient_checkpointing: true
+    num_tokens: 64
+    context:
+    - AGE
+    - SEX
+    use_modality_prompt: false
+    modality_prompt_template: null
+    prompt_pool: []
+    system_prompt: 'You are an expert neuroradiologist.
+
+
+      You answer questions about brain MRI studies using only the information explicitly
+      stated in the provided text.
+
+      Follow the question''s instructions exactly.
+
+
+      General rules:
+
+      - Base your answer strictly on the given information.
+
+      - Do not infer or add new findings.
+
+      - Use precise medical terminology.
+
+      - Output only the final answer.
+
+      - Do not explain your reasoning.
+
+      - Do not repeat the question.
+
+      - Do not generate reports or tags like </REPORT>.
+
+      '
+    qa_prompts:
+      Factual_QA: Answer using a complete sentence.
+      Yes_No_QA: 'Answer only: "Yes" or "No".'
+      Multiple_Choice_QA: Answer only with the option letter (e.g., "A", "B", "C",
+        "D").
+      Classification: 'Answer only with the requested category word (e.g., "Normal",
+        "Abnormal", "Atrophic", "Preserved").
+
+        '
+      True_False: 'Answer only: "True" or "False".'
+      Extraction: Extract and return only the exact relevant phrase from the sentence.
+      Opposite_Statement_Contradiction: 'Answer only: "Yes" or "No" depending on whether
+        the statement matches the findings.
+
+        '
+      Fill_in_the_Blank: Return only the missing word(s), no full sentence.
+      Cloze_Masked_Word: Return only the masked word(s).
+      Sentence_Completion: Return only the missing phrase, not the full sentence.
+      Minimal_Pair_Discrimination: Answer only with the correct option letter.
+      Choice_Verification: Answer only with the correct option letter.
+    default_fixed_prompt: Answer the following question based only on the provided
+      information. Output only the final answer.
+    prompt_strategy: fixed
+    use_system_prompt: true
+    img_modal: ${dataset.cfg.img_modal}
+    img_size: ${dataset.cfg.img_size}
+    as_video: true
+    max_frames: 16
+    grid_slices: 32
+    axis: 0
+    grid_cols: 4
+optimizer:
+  name: adamw
+  params:
+    lr: 0.0002
+    eps: 1.0e-08
+    weight_decay: 0.0001
+    betas:
+    - 0.9
+    - 0.999
+    amsgrad: true
+scheduler:
+  name: warmup_poly
+  convert_to_batch: false
+  warmup_steps: 10
+dataset:
+  _target_: data.loadjson_dataset.RadiologyDataset
+  _partial_: true
+  _recursive_: false
+  cfg:
+    name: naccqa
+    test_name: naccqa
+    subset_name: Hemorrhage
+    loadQA: true
+    img_size: 128
+    labels: null
+    train_path: /projectnb/vkolagrp/sbit/dynamic_route/dataset/${dataset.cfg.name}/${dataset.cfg.subset_name}/NACC_conversationsQAs_train.json
+    val_path: /projectnb/vkolagrp/sbit/dynamic_route/dataset/${dataset.cfg.name}/${dataset.cfg.subset_name}/NACC_conversationsQAs_val.json
+    test_path: /projectnb/vkolagrp/sbit/dynamic_route/dataset/${dataset.cfg.name}/${dataset.cfg.subset_name}/NACC_conversationsQAs_test.json
+    inflate: false
+    stripped: ''
+    img_modal:
+    - T1
+    - T1ce
+    - T2
+    - FLAIR
+    - SWI
+    - Diffusion
+    - T2_STAR
+    - DWI
+    - DTI
+    acq_type:
+    - 2D
+    - 3D
+    exclude: null
+    data_split: false
+    split_ratio: 0.6
+    seed: ${train.seed}
+collator:
+  _target_: data.loadjson_dataset.RadiologyCollator
+  _partial_: true
+  img_modal: ${dataset.cfg.img_modal}
+  img_size: ${dataset.cfg.img_size}
+  max_length: 512
+  loadQA: true
+  return_meta: true
+logging:
+  wandb:
+    use_wandb: false
+    log_freq: 1
+    run_name: null
+    project_name: null
+    entity: null
+    log_code: null
+    sweep_id: null
+  use_py_log: false
+  scc_jobid: null
+hardware:
+  num_workers: 2
+  device: cuda
+  multi_gpus: null
+  rank: null
+  world_size: 1
+  gpu: null
+  dist_url: null
+  master_port: null
+eval:
+  predict_chunk_size: 10
+  metrics:
+    rouge: true
+    bleu: true
+    meteor: true
+    cider: false
+    bert_score: true
+    spice: false
+    exact_match: true
+    f1_score: true
+    meteor_rouge: true
+    bleu_rouge: true
+    cider_rouge: true
+    bert_score_rouge: true
+    spice_rouge: true
+    exact_match_rouge: true
+    f1_score_rouge: true
+    rate_score: false
+    rrg_metric_pack: true
+    green: true
+    f1radgraph: true
+  decoding:
+    max_new_tokens: 512
+    do_sample: false
+    num_beams: 1
+    temperature: null
+    top_k: null
+    top_p: null
+    min_p: null
+    repetition_penalty: 1.05
+    no_repeat_ngram_size: 4
+    max_length: null
+trainer:
+  _target_: trainer.vlm_trainer.VLMTrainer
+  _partial_: false
+  _recursive_: true
+  optimizers:
+  - null
+  - null
+  args:
+    _target_: transformers.TrainingArguments
+    output_dir: ${train.logdir}
+    do_train: true
+    do_eval: false
+    do_predict: false
+    per_device_train_batch_size: 1
+    per_device_eval_batch_size: 2
+    gradient_accumulation_steps: 8
+    gradient_checkpointing: true
+    max_grad_norm: 1.0
+    max_steps: 2000
+    num_train_epochs: 3
+    learning_rate: 5.0e-06
+    weight_decay: 0.01
+    optim: adamw_torch_fused
+    lr_scheduler_type: cosine
+    warmup_ratio: 0.03
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_epsilon: 1.0e-08
+    fp16: false
+    bf16: true
+    tf32: false
+    dataloader_num_workers: 8
+    dataloader_pin_memory: †rue
+    dataloader_persistent_workers: false
+    remove_unused_columns: false
+    logging_steps: 1
+    logging_strategy: steps
+    save_steps: 2000
+    save_total_limit: 30
+    save_strategy: steps
+    ddp_find_unused_parameters: false
+    report_to:
+    - none
+test: true
