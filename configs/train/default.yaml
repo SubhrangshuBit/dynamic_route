@@ -10,7 +10,7 @@ accum_iter: ~
 num_epochs: 200
 iter_per_epoch: 200
 start_epoch: ~
-debug: True
+debug: False
 deterministic: True
 seed: 109
 logdir: null

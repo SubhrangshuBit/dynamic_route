@@ -12,7 +12,7 @@ from icecream import ic, install
 from omegaconf import OmegaConf
 from utils import ops
 from utils.data_utils import patient_level_split
-from trainer.callbacks import MetaCollectCallback
+from trainer.callbacks import MetaCollectCallback, MetaCollectCallbackDDPSafe
 from models.modeling_cls import VLMForCausalLM, VLMConfig
 import logging
 logging.getLogger("root").setLevel(logging.ERROR)
@@ -271,14 +271,14 @@ def _main(cfg: MyConfig):
             optimizers=(optimizer, lr_scheduler),
         )
         ic(trainer.args)
-        callback = MetaCollectCallback()
+        callback = MetaCollectCallbackDDPSafe(modalities_order=cfg.dataset.cfg.img_modal, collect_qa=bool("QA" in cfg.dataset.cfg.name))
         trainer.add_callback(callback)
         trainer.model.pipeline.set_eval_mode()
 
         if "randomly_sampled" in cfg.dataset.cfg.test_path:
-            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_test_predictions_{cfg.dataset.cfg.test_path.replace('.json', '').split('_')[-1]}.csv")
+            save_path = os.path.join(trainer.args.output_dir, f"{{cfg.dataset.cfg.test_name}}_{cfg.dataset.cfg.subset_name}_test_predictions_{cfg.dataset.cfg.test_path.replace('.json', '').split('_')[-1]}.csv")
         else:
-            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_test_predictions.csv")
+            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_{cfg.dataset.cfg.subset_name}_test_predictions.csv")
         ic(save_path)
 
         trainer.predict_in_chunks(

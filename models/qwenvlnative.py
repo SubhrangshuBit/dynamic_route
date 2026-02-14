@@ -473,17 +473,17 @@ class QwenVLNativePipeline(BasePipeline):
                 # ic(msg)
                 imgs, vids_meta, vid_kwargs = process_vision_info(
                     msg, 
-                    # image_patch_size=16, 
+                    image_patch_size=16, 
                     return_video_kwargs=True, 
-                    # return_video_metadata=True
+                    return_video_metadata=True
                 )
                 sample_videos = None
                 
                 # Flatten and separate videos from metadata
                 if vids_meta:
                     merged_frames = []
-                    for item in vids_meta:
-                        video = item[0] if isinstance(item, (tuple, list)) else item
+                    # NOTE: Change since vids_meta is now a list of tuples
+                    for video in vids_meta:
                         merged_frames.extend(video)
                     sample_videos = merged_frames
                 videos_per_sample.append(sample_videos)
@@ -567,7 +567,7 @@ class QwenVLNativePipeline(BasePipeline):
         ic(B)
         ic("len(text_list)", len(full_text_list))
         ic("len(final_videos)", None if final_videos is None else len(final_videos))
-        ic([None if v is None else (len(v), len(v[0]) if v else None) for v in (final_videos or [])])
+        # ic([None if v is None else (len(v), len(v[0]) if v else None) for v in (final_videos or [])])
 
         
         ic(self.processor.tokenizer.model_max_length)

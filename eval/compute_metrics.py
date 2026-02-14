@@ -123,7 +123,10 @@ def build_compute_metrics_from_cfg(gen_cfg: Dict[str, Any], tokenizer) -> Metric
       }
     """
     enabled = gen_cfg.get("metrics", {})
-    loaders = _build_loaders(enabled)
+    # NOTE: For VQA-only evaluation, we no longer build or use generic
+    # text metrics loaders here.
+    # loaders = _build_loaders(enabled)
+    loaders = {}
 
     def _postprocess(eval_pred):
         """
@@ -133,35 +136,46 @@ def build_compute_metrics_from_cfg(gen_cfg: Dict[str, Any], tokenizer) -> Metric
         """
         preds, labels = eval_pred.predictions, eval_pred.label_ids
         ic(type(preds), type(preds[0]))
-        
+
         pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_tokenizer_id
-        
+
         pred_ids = eval._to_numpy_2d(preds, pad_id=pad_id, is_logits=False)
         ic(pred_ids.min(), pred_ids.max(), pred_ids.dtype)
         vocab_size = len(tokenizer)
-        pred_ids = np.clip(pred_ids, 0, vocab_size-1)
-        preds_text  = tokenizer.batch_decode(pred_ids, skip_special_tokens=True)
-        
+        pred_ids = np.clip(pred_ids, 0, vocab_size - 1)
+        preds_text = tokenizer.batch_decode(pred_ids, skip_special_tokens=True)
+
         # Replace -100 with pad before decoding
         labels = eval._to_numpy_2d(labels, pad_id=IGNORE_INDEX, is_logits=False)
-        ic(pred_ids.shape, pred_ids.dtype) 
-        ic(labels.shape,  labels.dtype)
+        ic(pred_ids.shape, pred_ids.dtype)
+        ic(labels.shape, labels.dtype)
         labels_proc = np.where(labels == IGNORE_INDEX, tokenizer.pad_token_id, labels)
         labels_text = tokenizer.batch_decode(labels_proc, skip_special_tokens=True)
 
         # Strip
-        preds_text  = [(eval.cut_report(p) or "").strip() for p in preds_text]
+        preds_text = [(eval.cut_report(p) or "").strip() for p in preds_text]
         labels_text = [(l or "").strip() for l in labels_text]
+        # Strip to just a single letter if response looks like MCQ (A/B/C/etc.).
+        # Remove extraneous characters like punctuation or whitespace.
+        import re
+        def clean_mcq_ans(ans):
+            # Match single uppercase letter at start (optionally after whitespace/punct)
+            m = re.match(r'^\s*\(*([A-Z])\)*\!*', ans)
+            return m.group(1) if m else ans
+        preds_text = [clean_mcq_ans(p) for p in preds_text]
+        
         return preds_text, labels_text
 
     def compute(eval_pred):
+        # For visual QA we only need decoded predictions/labels here;
+        # generic text metrics (BLEU/ROUGE/etc.) are not computed.
         preds_text, refs_text = _postprocess(eval_pred)
         print("PRED HEAD:", preds_text[0][:80])
         print("REF  HEAD:", refs_text[0][:80])
-        corpus, _ = compute_from_texts(enabled, loaders, preds_text, refs_text, return_per_sample=False)
-        return corpus
+        # corpus, _ = compute_from_texts(enabled, loaders, preds_text, refs_text, return_per_sample=False)
+        # return corpus
+        return {}
         
-
     return MetricsHandles(compute=compute, postprocess=_postprocess, enabled=enabled, loaders=loaders)
 
 
@@ -183,8 +197,8 @@ def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, id
 
     ic(sample_ids, qtypes, qidx)
 
-    # Reuse SAME metrics with per-sample outputs
-    corpus, per_sample = compute_from_texts(mh.enabled, mh.loaders, preds, refs, return_per_sample=True)
+    # For VQA-only evaluation, we skip generic text metrics from compute_from_texts.
+    # corpus, per_sample = compute_from_texts(mh.enabled, mh.loaders, preds, refs, return_per_sample=True)
 
     df = pd.DataFrame({"id": sample_ids, "prediction": preds, "reference": refs})
     if dataset.loadQA:
@@ -198,13 +212,15 @@ def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, id
             assert len(qtypes) == len(preds), RuntimeError("Number of question types and predictions do not match!!")
             df["question_type"] = qtypes
         
-    # attach per-sample metrics (only those available per-example)
-    for k, v in per_sample.items():
-        print(k, len(v))
-        df[k] = v
+    # attach per-sample generic text metrics (ROUGE/BLEU/etc.) — disabled for VQA-only
+    # for k, v in per_sample.items():
+    #     print(k, len(v))
+    #     df[k] = v
 
-    df["corpus_metrics"] = [corpus] * len(df)
-    corpus_out = dict(corpus)
+    # Start corpus metrics with an empty dict; VQA summary will be added below.
+    # df["corpus_metrics"] = [corpus] * len(df)
+    # corpus_out = dict(corpus)
+    corpus_out: Dict[str, Any] = {}
 
     if dataset.loadQA and qtypes is not None and len(qtypes) > 0:
         qa_scores, qa_summary = compute_qa_metrics(preds, refs, qtypes=qtypes, questions=questions)

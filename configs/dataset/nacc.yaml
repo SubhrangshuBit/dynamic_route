@@ -4,7 +4,9 @@ _recursive_: false
 cfg:
   name: "naccqa"
   test_name: "naccqa"
-  subset_name: "Hemorrhage"
+  # subset_name: "Hemorrhage" 
+  # subset_name: "FrontalAtrophy"
+  subset_name: "TemporalAtrophy"
   loadQA: True
   img_size: 128
   labels: null
@@ -13,7 +15,7 @@ cfg:
   test_path: "/projectnb/vkolagrp/sbit/dynamic_route/dataset/${dataset.cfg.name}/${dataset.cfg.subset_name}/NACC_conversationsQAs_test.json"
   inflate: False
   stripped: ""
-  img_modal: ["T1","T1ce","T2","FLAIR","SWI","Diffusion","T2_STAR","DWI","DTI"]
+  img_modal: ["T1","T2","FLAIR","SWI","Diffusion","DWI","DTI"]
   acq_type: ["2D","3D"]
   exclude: null
   data_split: False

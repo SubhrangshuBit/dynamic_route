@@ -59,7 +59,7 @@ pipeline:
 
       Yes_No_QA: 'Answer only: "Yes" or "No".'
 
-      Multiple_Choice_QA: 'Answer only with the option letter (e.g., "A", "B", "C", "D").'
+      Multiple_Choice_QA: 'Answer only with the option letter (e.g., "A", "B", "C").'
 
       Classification: >
         Answer only with the requested category word

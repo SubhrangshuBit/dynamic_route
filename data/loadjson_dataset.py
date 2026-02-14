@@ -51,21 +51,17 @@ class RadiologyDataset(Dataset):
             if not "ID" in row:
                 row["ID"] = str(row['3Dimage'][0].split("/")[7])
 
-            if self.dataset_name.replace("QA", "") in ["NACC"]:
-                modality_map = row['modality_map']
-                new_modality_map = {}
+            modality_map = row['modality_map']
+            new_modality_map = {}
 
-                for file_name in modality_map:
-                    modality = modality_map[file_name]
-                    if not modality in cfg.img_modal:
-                        continue
-                    if modality in new_modality_map:
-                        new_modality_map[modality].append(file_name)
-                    else:
-                        new_modality_map[modality] = [file_name]
-            else:
-                new_modality_map = {}
-                new_modality_map["T1"] = row['3Dimage']
+            for file_name in modality_map:
+                modality = modality_map[file_name]
+                if not modality in cfg.img_modal:
+                    continue
+                if modality in new_modality_map:
+                    new_modality_map[modality].append(file_name)
+                else:
+                    new_modality_map[modality] = [file_name]
 
             if len(new_modality_map) == 0:
                 with open("./skipped.txt", "a") as f:
@@ -196,7 +192,7 @@ class RadiologyCollator:
         for f in features:
             # Prefer explicit per-volume lists if provided
             vols_by_mod_in = f.get("image_volumes", None)
-            print(vols_by_mod_in is None)
+            ic(vols_by_mod_in is None)
             assert vols_by_mod_in is not None
             if vols_by_mod_in is None:
                 # Fall back to single merged tensor per modality found in f["image"]

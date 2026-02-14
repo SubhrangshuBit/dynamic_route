@@ -1,6 +1,9 @@
-# Cache directories
+# Cache/Log directories
 __pycache__/
 wandb/
+outputs/
+checkpoints/
+skipped.txt
 
 # Notebooks
 notebooks/
