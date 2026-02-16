@@ -4,9 +4,9 @@ _recursive_: false
 cfg:
   name: "naccqa"
   test_name: "naccqa"
-  # subset_name: "Hemorrhage" 
+  subset_name: "Hemorrhage" 
   # subset_name: "FrontalAtrophy"
-  subset_name: "TemporalAtrophy"
+  # subset_name: "TemporalAtrophy"
   loadQA: True
   img_size: 128
   labels: null

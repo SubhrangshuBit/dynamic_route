@@ -12,8 +12,9 @@ from icecream import ic, install
 from omegaconf import OmegaConf
 from utils import ops
 from utils.data_utils import patient_level_split
-from trainer.callbacks import MetaCollectCallback, MetaCollectCallbackDDPSafe
+from trainer.callbacks import reset_callback, MetaCollectCallbackDDPSafe, SimpleWandbCallback
 from models.modeling_cls import VLMForCausalLM, VLMConfig
+from eval.compute_metrics import build_compute_metrics_from_cfg
 import logging
 logging.getLogger("root").setLevel(logging.ERROR)
 logging.getLogger("PyRuSH").setLevel(logging.WARNING)
@@ -52,6 +53,7 @@ def build_datasets(datasetcfg: MyConfig):
 
         if ds_cfg.test_path:
             test_dset = build_dset(split="test", transform=test_transforms)
+            test_dset.get_data_stats()
 
     else:
         if ds_cfg.data_split:
@@ -161,7 +163,12 @@ def build_collator(cfg: MyConfig, tokenizer):
     return collator
 
 def build_args(cfg: MyConfig):
-    visionarch = cfg.pipeline.cfg.visionmodel._target_.split(".")[-1]
+    try:
+        visionarch = cfg.pipeline.cfg.visionmodel._target_.split(".")[-1]
+    except Exception as e:
+        ic(e)
+        visionarch = "qwen_native"
+    
     cfg.trainer.args.output_dir = cfg.train.logdir or os.path.join(
         "checkpoints",
         f"{cfg.dataset.cfg.name}_{'_'.join(cfg.dataset.cfg.img_modal)}{cfg.dataset.cfg.stripped}",
@@ -243,7 +250,6 @@ def _main(cfg: MyConfig):
     optimizer = None
     lr_scheduler = None
 
-    resume_ckpt = cfg.train.resume_model or cfg.train.logdir if cfg.train.resume_train else None
     model.config.use_cache = False
     gen_cfg = GenerationConfig(
         **cfg.eval.decoding,
@@ -260,7 +266,7 @@ def _main(cfg: MyConfig):
     else:
         OmegaConf.save(cfg, os.path.join(args.output_dir, "config.yaml"))
 
-
+    metrics_handler = build_compute_metrics_from_cfg(cfg.eval, model.pipeline.tokenizer)
     if cfg.test:
         test_dset.get_data_stats()
         trainer = instantiate(
@@ -287,13 +293,43 @@ def _main(cfg: MyConfig):
             chunk_size=cfg.eval.predict_chunk_size,
             save_path=save_path,
             meta_callback_fn=callback,
-            # reset_fn=reset_callback,
+            reset_fn=reset_callback,
             resume=True
             )
         # meta = callback.buffer
         # ic(meta)
         if dist.is_initialized():
             print(f"[rank {dist.get_rank()}] backend={dist.get_backend()} ready_after_predict=True", flush=True)
+    
+    else:
+        trainer = instantiate(
+            cfg.trainer,
+            model=model,
+            train_dataset=train_dset,
+            eval_dataset=val_dset,
+            data_collator=collator,
+            compute_metrics=metrics_handler.compute,
+            optimizers=(optimizer, lr_scheduler),
+            skip_model_load_on_resume=True,
+        )
+
+        ic(trainer.args)
+        
+        #### ADD CALLBACKS
+        trainer.add_callback(SimpleWandbCallback(cfg))
+
+        # memcallback = MemoryUsageCallback(every_n_steps=10, print_cuda=True)
+        # trainer.add_callback(memcallback)
+                
+        logging.info("Starting trainer.train()...")
+
+        ic(trainer.state.global_step)
+        trainer.train()
+        # print("resume_ckpt at call site:", resume_ckpt)
+        # trainer.train(resume_from_checkpoint=resume_ckpt) # finetune from checkpoint without having to load the optimizer/scheduler states
+        # trainer.save_model(trainer.args.output_dir)
+
+        trainer.evaluate()
 
 @hydra.main(version_base=None, config_path="./configs", config_name="cfg_instructiontuningQA")
 def main(cfg: MyConfig) -> None:

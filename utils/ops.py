@@ -158,7 +158,7 @@ def exists(val):
 def default(val, default):
     return val if exists(val) else default
 
-def set_seeds(seed=2022):
+def set_seeds(seed=42):
     seed = seed + get_rank()
     random.seed(seed)
     np.random.seed(seed )

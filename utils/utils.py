@@ -45,7 +45,7 @@ from PIL import Image
 #     return result
 
 
-def set_seeds(seed=0):
+def set_seeds(seed=42):
     random.seed(seed)
     np.random.seed(seed )
     torch.manual_seed(seed)

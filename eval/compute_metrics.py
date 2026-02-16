@@ -4,7 +4,7 @@ import torch
 from evaluate import load
 from collections import defaultdict
 from typing import Dict, List, Tuple, Any, Callable, Optional
-
+from icecream import ic
 from dataclasses import dataclass
 from utils import eval_utils as eval
 from utils.dist_utils import is_main_process
@@ -174,7 +174,8 @@ def build_compute_metrics_from_cfg(gen_cfg: Dict[str, Any], tokenizer) -> Metric
         print("REF  HEAD:", refs_text[0][:80])
         # corpus, _ = compute_from_texts(enabled, loaders, preds_text, refs_text, return_per_sample=False)
         # return corpus
-        return {}
+        qa_scores, qa_summary = compute_qa_metrics(preds_text, refs_text)
+        return qa_scores, qa_summary
         
     return MetricsHandles(compute=compute, postprocess=_postprocess, enabled=enabled, loaders=loaders)
 

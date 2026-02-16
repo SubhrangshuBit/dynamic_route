@@ -290,7 +290,7 @@ class RadiologyCollator:
             batch["meta_modalities"] = meta_modalities
             meta_uids = [f"{sid}::{ck}" for sid, ck in zip(ids, meta_combo_keys)]
             batch["meta_uid"] = meta_uids
-            print(meta_uids, meta_combo_keys, meta_modalities)
+            # print(meta_uids, meta_combo_keys, meta_modalities)
             if "sample_index" in features[0]:
                 batch["sample_index"] = torch.tensor([f["sample_index"] for f in features], dtype=torch.long)
 

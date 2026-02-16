@@ -12,7 +12,7 @@ iter_per_epoch: 200
 start_epoch: ~
 debug: False
 deterministic: True
-seed: 109
+seed: 42
 logdir: null
 sampling: "over"
 smote_strategy: ~

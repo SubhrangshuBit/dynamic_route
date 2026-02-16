@@ -3,6 +3,7 @@ import os, copy
 from collections import defaultdict, Counter
 from pathlib import Path
 from typing import Optional
+from icecream import ic
 import pandas as pd
 from models.modeling_cls import VLMForCausalLM
 import torch
