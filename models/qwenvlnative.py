@@ -5,6 +5,7 @@ import numpy as np
 import torch
 from PIL import Image
 from transformers import AutoProcessor, AutoTokenizer
+from transformers.video_utils import VideoMetadata
 from models.base import BasePipeline
 from qwen_vl_utils import process_vision_info
 import re
@@ -296,11 +297,9 @@ def _attach_resize_hints(messages_batch, pixel_values=None, *, as_video=False):
                 ele["min_pixels"]     = int(H * W)
                 ele["max_pixels"]     = int(H * W)
 
-                # For videos, also pin frame count to avoid fps-based subsampling
+                # For videos, pin frame count to avoid subsampling
                 if as_video and is_vid:
-                    # If you know your exact frame count N for this sample, set it here:
                     if "nframes" not in ele:
-                        # try to infer from list of frames, else pick a sensible value
                         if isinstance(ele.get("video"), (list, tuple)):
                             ele["nframes"] = len(ele["video"])
                         else:
@@ -459,6 +458,7 @@ class QwenVLNativePipeline(BasePipeline):
         # 2. Process vision info for each message in the batch
         images_per_sample = []
         videos_per_sample = []
+        video_metadata_list = []
         all_video_kwargs = []
 
         for msg in messages_batch:
@@ -470,7 +470,6 @@ class QwenVLNativePipeline(BasePipeline):
                     videos_per_sample.extend(vids)
             else:
                 # Qwen3-VL path: returns videos as List[Tuple[video, metadata]]
-                # ic(msg)
                 imgs, vids_meta, vid_kwargs = process_vision_info(
                     msg, 
                     image_patch_size=16, 
@@ -482,10 +481,14 @@ class QwenVLNativePipeline(BasePipeline):
                 # Flatten and separate videos from metadata
                 if vids_meta:
                     merged_frames = []
-                    # NOTE: Change since vids_meta is now a list of tuples
-                    for video in vids_meta:
+                    total_n = 0
+                    for video, meta in vids_meta:
                         merged_frames.extend(video)
+                        total_n += len(video)
                     sample_videos = merged_frames
+                    video_metadata_list.append(VideoMetadata(
+                        total_num_frames=total_n, fps=2.0,
+                    ))
                 videos_per_sample.append(sample_videos)
             
             # Flatten images (might be list of lists)
@@ -567,7 +570,7 @@ class QwenVLNativePipeline(BasePipeline):
         ic(B)
         ic("len(text_list)", len(full_text_list))
         ic("len(final_videos)", None if final_videos is None else len(final_videos))
-        # ic([None if v is None else (len(v), len(v[0]) if v else None) for v in (final_videos or [])])
+        ic([None if v is None else (len(v), len(v[0]) if v else None) for v in (final_videos or [])])
 
         
         ic(self.processor.tokenizer.model_max_length)
@@ -588,9 +591,9 @@ class QwenVLNativePipeline(BasePipeline):
             images=final_images,
             videos=final_videos,
             # video_metadata=final_metadata,
+            # video_metadata=video_metadata_list if video_metadata_list else None,
             return_tensors="pt",
             **processor_kwargs,
-            # **merged_video_kwargs,  # Pass video-specific kwargs
         )
 
         enc = {k: (v.to(device) if hasattr(v, "to") else v) for k, v in enc.items()}
@@ -736,9 +739,7 @@ class QwenVLNativePipeline(BasePipeline):
             if mm.ndim == 2 and mm.shape[0] == 1 and int(mm[0].sum().item()) == 0:
                 return self._prepare_null_generation(batch, reason="no_modalities")
         
-        ic(batch.keys())
         try:
-            
             inputs_embeds, attn_mask, _, extra = self.prepare_forward(
                 pixel_values=batch["pixel_values"],
                 modality_mask=batch["modality_mask"],

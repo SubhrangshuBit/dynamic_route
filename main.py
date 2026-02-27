@@ -1,31 +1,56 @@
-import csv, copy, datetime
-import os, sys, traceback, inspect
-import numpy as np, pandas as pd
-import torch
-import torch.distributed as dist
+import os
+os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+print("[debug] batch job id:", os.environ.get("JOB_ID"))
+print("[debug] CUDA_VISIBLE_DEVICES:", os.environ.get("CUDA_VISIBLE_DEVICES"))
+import sys, traceback
+import numpy as np
+# from collections import Counter
+import copy
+import csv
+import pandas as pd
 import hydra
 from hydra.core.config_store import ConfigStore
-from hydra.utils import instantiate, get_class
-from accelerate import Accelerator
-from transformers import GenerationConfig
-from icecream import ic, install
-from omegaconf import OmegaConf
-from utils import ops
-from utils.data_utils import patient_level_split
-from trainer.callbacks import reset_callback, MetaCollectCallbackDDPSafe, SimpleWandbCallback
-from models.modeling_cls import VLMForCausalLM, VLMConfig
-from eval.compute_metrics import build_compute_metrics_from_cfg
+from hydra.utils import instantiate, get_class, get_original_cwd
+from pathlib import Path
 import logging
 logging.getLogger("root").setLevel(logging.ERROR)
 logging.getLogger("PyRuSH").setLevel(logging.WARNING)
+import wandb
+import torch
+print("[debug] torch.cuda.device_count:", torch.cuda.device_count())
+import torch.distributed as dist
+import datetime
 
-ic.enable()
-install()
-ic.configureOutput(includeContext=True)
-
+from omegaconf import OmegaConf
 from config import MyConfig
+
+from utils import ops
+from utils.dist_utils import maybe_init_dist_for_legacy
+from utils.data_utils import patient_level_split
+from eval.compute_metrics import build_compute_metrics_from_cfg
+from transformers import GenerationConfig, TrainerCallback
+from trainer.callbacks import SimpleWandbCallback, reset_callback, MemoryUsageCallback
+from trainer.callbacks import MetaCollectCallbackDDPSafe as MetaCollectCallback
+from trainer.vlm_trainer import VLMTrainer
+from models.modeling_cls import VLMConfig, VLMForCausalLM
+
+from icecream import ic, install
+install()
+
+ic.configureOutput(includeContext=True)
+import inspect
+
+from accelerate import Accelerator
+
+import warnings
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", category=FutureWarning)
+from loguru import logger
+logger.disable("PyRuSH")
+
 cs = ConfigStore.instance()
 cs.store(name="my_config", node=MyConfig)
+
 
 def build_datasets(datasetcfg: MyConfig):
     ds_cfg = datasetcfg.cfg
@@ -33,15 +58,19 @@ def build_datasets(datasetcfg: MyConfig):
         ds_cfg.test_name = ds_cfg.name
     
     keys = ds_cfg.img_modal
+    # train_transforms = transformsFuncd('train', ds_cfg.img_size, keys=keys, allow_missing_keys=True, normalize=True, segmentation=ds_cfg.load_segmentations)
+    # test_transforms = transformsFuncd('test', ds_cfg.img_size, keys=keys, allow_missing_keys=True, normalize=True, segmentation=ds_cfg.load_segmentations)
     train_transforms, test_transforms = None, None
     split_ratio = ds_cfg.split_ratio
     
     build_dset = instantiate(datasetcfg)
     ic(build_dset)
 
+
     train_dset, val_dset, test_dset = None, None, None
     ic(datasetcfg, ds_cfg)
     if ds_cfg.val_path or ds_cfg.test_path:
+        ic(ds_cfg.apply_mask)
         if ds_cfg.train_path:
             train_dset = build_dset(split="train", transform=train_transforms)
             train_dset.get_data_stats()
@@ -53,28 +82,31 @@ def build_datasets(datasetcfg: MyConfig):
 
         if ds_cfg.test_path:
             test_dset = build_dset(split="test", transform=test_transforms)
-            test_dset.get_data_stats()
 
     else:
         if ds_cfg.data_split:
             dset = build_dset(split="train", transform=train_transforms)
             ic(len(dset))
             dset.get_data_stats()
+            # for idx in range(len(dset)):
+            #     dset.data[idx]['visit'] = json.dumps(dset.data[idx]['visit'], ensure_ascii=False)
+            # idDescriptor = "NACCID" if "nacc" in self.datasetcfg.name.lower() else "ID" 
             idDescriptor = "ID"
             train_data, val_data, test_data = patient_level_split(dset, split_ratio, criterion="mode", seed=ds_cfg.seed, idDescriptor=idDescriptor)
 
-            ds_cfg.train_path = f"./dataset/{ds_cfg.name.lower()}/{ds_cfg.subset_name}/{ds_cfg.name.replace('QA', '')}_{'_'.join(ds_cfg.img_modal)}_patients_train.csv"
+            ds_cfg.train_path = f"./data/{ds_cfg.name}_{'_'.join(ds_cfg.img_modal)}_patients_train.csv"
             train_list = copy.deepcopy(train_data)
-            train_df = pd.DataFrame(train_data)
-            train_df.to_csv(ds_cfg.train_path, index=False, quoting=csv.QUOTE_MINIMAL, lineterminator='\n')
             
-            ds_cfg.val_path = f"./dataset/{ds_cfg.name.lower()}/{ds_cfg.subset_name}/{ds_cfg.name.replace('QA', '')}_{'_'.join(ds_cfg.img_modal)}_patients_val.csv"
+            train_df = pd.DataFrame(train_data)
+            train_df.to_csv(ds_cfg.train_path, index=False, quoting=csv.QUOTE_MINIMAL, lineterminator='\n')        
+            ds_cfg.val_path = f"./data/{ds_cfg.name}_{'_'.join(ds_cfg.img_modal)}_patients_val.csv"
             val_list = copy.deepcopy(val_data)
+            
             val_df = pd.DataFrame(val_data)
             ic(train_df.columns, val_df.columns)
             val_df.to_csv(ds_cfg.val_path, index=False, quoting=csv.QUOTE_MINIMAL, lineterminator='\n')        
             
-            ds_cfg.test_path = f"./dataset/{ds_cfg.name.lower()}/{ds_cfg.subset_name}/{ds_cfg.name.replace('QA', '')}_{'_'.join(ds_cfg.img_modal)}_patients_test.csv"
+            ds_cfg.test_path = f"./data/{ds_cfg.name}_{'_'.join(ds_cfg.img_modal)}_patients_test.csv"
             test_list = copy.deepcopy(test_data)
             test_df = pd.DataFrame(test_data)
             test_df.to_csv(ds_cfg.test_path, index=False, quoting=csv.QUOTE_MINIMAL, lineterminator='\n')
@@ -109,38 +141,7 @@ def build_datasets(datasetcfg: MyConfig):
         test_dset.get_data_stats()
     
     return train_dset, val_dset, test_dset
-
-def build_model(cfg: MyConfig, device_map=None):
-    resume_ckpt = cfg.train.resume_model or cfg.train.logdir if cfg.train.resume_train else None
-    ic(resume_ckpt)
-    llm_config_override = None if not resume_ckpt else VLMConfig.from_pretrained(resume_ckpt)
-    
-    try:
-        pipeline = instantiate(cfg.pipeline, build_for_pretrained=bool(resume_ckpt), llm_config_override=llm_config_override, do_train=cfg.trainer.args.do_train, defer_llm_init=bool(resume_ckpt))
-    except Exception as e:
-        print("Pipeline instantiation failed.\nConfig was:\n",
-            OmegaConf.to_yaml(cfg.pipeline, resolve=True))
-        raise
-    
-    if resume_ckpt:
-        print(f"Loading model from checkpoint: {resume_ckpt}")
-    
-        model = VLMForCausalLM.load_pretrained_clean(
-            resume_ckpt,
-            pipeline,
-            enforce_vocab_match=False,
-        )
-            
-    else:
-        config = VLMConfig()
-        model = VLMForCausalLM(config, pipeline)
-        ic(pipeline.defer_llm_init, type(pipeline.llm))
-        ic(type(model.pipeline.llm))
-        # strategy = "adapters" if cfg.pipeline.cfg.llm.use_lora else "merged"
-        # model.save_pretrained_clean(cfg.train.logdir, strategy=strategy, base_model_id=cfg.pipeline.cfg.llm.name)
-
-    ic(type(model))
-    return model
+        
 
 def build_collator(cfg: MyConfig, tokenizer):
     try:
@@ -162,13 +163,40 @@ def build_collator(cfg: MyConfig, tokenizer):
 
     return collator
 
-def build_args(cfg: MyConfig):
+def build_model(cfg: MyConfig, device_map=None):
+    resume_ckpt = cfg.train.resume_model or cfg.train.logdir if cfg.train.resume_train else None
+    ic(resume_ckpt)
+    llm_config_override = None if not resume_ckpt else VLMConfig.from_pretrained(resume_ckpt)
+    # llm_config_override = None
     try:
-        visionarch = cfg.pipeline.cfg.visionmodel._target_.split(".")[-1]
+        pipeline = instantiate(cfg.pipeline, build_for_pretrained=bool(resume_ckpt), llm_config_override=llm_config_override, do_train=cfg.trainer.args.do_train, defer_llm_init=bool(resume_ckpt))
     except Exception as e:
-        ic(e)
-        visionarch = "qwen_native"
+        print("Pipeline instantiation failed.\nConfig was:\n",
+            OmegaConf.to_yaml(cfg.pipeline, resolve=True))
+        raise
     
+    if resume_ckpt:
+        print(f"Loading model from checkpoint: {resume_ckpt}")
+        
+        model = VLMForCausalLM.load_pretrained_clean(
+            resume_ckpt,
+            pipeline,
+            enforce_vocab_match=False,
+        )
+            
+    else:
+        config = VLMConfig()
+        model = VLMForCausalLM(config, pipeline)
+        ic(pipeline.defer_llm_init, type(pipeline.llm))
+        ic(type(model.pipeline.llm))
+        # strategy = "adapters" if cfg.pipeline.cfg.llm.use_lora else "merged"
+        # model.save_pretrained_clean(cfg.train.logdir, strategy=strategy, base_model_id=cfg.pipeline.cfg.llm.name)
+
+    ic(type(model))
+    return model
+    
+def build_args(cfg: MyConfig):
+    visionarch = cfg.pipeline.cfg.visionmodel._target_.split(".")[-1]
     cfg.trainer.args.output_dir = cfg.train.logdir or os.path.join(
         "checkpoints",
         f"{cfg.dataset.cfg.name}_{'_'.join(cfg.dataset.cfg.img_modal)}{cfg.dataset.cfg.stripped}",
@@ -198,13 +226,17 @@ def build_args(cfg: MyConfig):
     return args
 
 def _main(cfg: MyConfig):
+    # prove we got here
     if cfg.train.debug:
         ic.enable()
     else:
         ic.disable()
     acc = Accelerator()
     local_rank = acc.local_process_index
-    device_map = {"": local_rank}    
+    device_map = {"": local_rank}
+
+    if cfg.hardware.multi_gpus == 'legacy_ddp':
+        print('init_dist? ', maybe_init_dist_for_legacy(cfg.hardware))
 
     print(f"[RANK {os.getenv('RANK')} / LOCAL_RANK {os.getenv('LOCAL_RANK')}] "
       f"CVD={os.getenv('CUDA_VISIBLE_DEVICES')} torch.cuda.device_count()={torch.cuda.device_count()}",
@@ -213,13 +245,12 @@ def _main(cfg: MyConfig):
     print(">> entered main", flush=True)
     seed = ops.default(cfg.train.seed, np.random.randint(1000, 1000000))
     ops.set_seeds(seed)
-
     # dump config (avoid resolving if that crashes)
     try:
-        print(OmegaConf.to_yaml(cfg), resolve=True)
-    except Exception as e:
+        print(OmegaConf.to_yaml(cfg, resolve=True))
+    except Exception:
         print("Config dump (unresolved):")
-        print(OmegaConf.to_yaml(cfg))
+        print(OmegaConf.to_yaml(cfg, resolve=False))
 
     # sanity check the pipeline target *before* instantiate
     try:
@@ -230,6 +261,7 @@ def _main(cfg: MyConfig):
         print("Failed to import pipeline class:")
         traceback.print_exc()
         sys.exit(1)
+
 
     try:
         args = build_args(cfg)
@@ -246,10 +278,13 @@ def _main(cfg: MyConfig):
             print(OmegaConf.to_yaml(cfg.pipeline, resolve=False))
         traceback.print_exc()
         sys.exit(1)
+
     
     optimizer = None
     lr_scheduler = None
 
+
+    resume_ckpt = cfg.train.resume_model or cfg.train.logdir if cfg.train.resume_train else None
     model.config.use_cache = False
     gen_cfg = GenerationConfig(
         **cfg.eval.decoding,
@@ -266,6 +301,7 @@ def _main(cfg: MyConfig):
     else:
         OmegaConf.save(cfg, os.path.join(args.output_dir, "config.yaml"))
 
+
     metrics_handler = build_compute_metrics_from_cfg(cfg.eval, model.pipeline.tokenizer)
     if cfg.test:
         test_dset.get_data_stats()
@@ -274,19 +310,23 @@ def _main(cfg: MyConfig):
             model=model,
             eval_dataset=test_dset,
             data_collator=collator,
+            compute_metrics=metrics_handler.compute,
             optimizers=(optimizer, lr_scheduler),
         )
+        # ic(trainer.model.generation_config)
         ic(trainer.args)
-        callback = MetaCollectCallbackDDPSafe(modalities_order=cfg.dataset.cfg.img_modal, collect_qa=bool("QA" in cfg.dataset.cfg.name))
+        
+        #### ADD CALLBACKS
+        trainer.add_callback(SimpleWandbCallback(cfg))
+        callback = MetaCollectCallback(modalities_order=cfg.dataset.cfg.img_modal, collect_qa=bool("QA" in cfg.dataset.cfg.name))
         trainer.add_callback(callback)
         trainer.model.pipeline.set_eval_mode()
 
         if "randomly_sampled" in cfg.dataset.cfg.test_path:
-            save_path = os.path.join(trainer.args.output_dir, f"{{cfg.dataset.cfg.test_name}}_{cfg.dataset.cfg.subset_name}_test_predictions_{cfg.dataset.cfg.test_path.replace('.json', '').split('_')[-1]}.csv")
+            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_test_predictions_{cfg.dataset.cfg.test_path.replace('.json', '').split('_')[-1]}.csv")
         else:
-            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_{cfg.dataset.cfg.subset_name}_test_predictions.csv")
+            save_path = os.path.join(trainer.args.output_dir, f"{cfg.dataset.cfg.test_name}_test_predictions.csv")
         ic(save_path)
-
         trainer.predict_in_chunks(
             test_dset,
             cfg.eval,
@@ -300,7 +340,8 @@ def _main(cfg: MyConfig):
         # ic(meta)
         if dist.is_initialized():
             print(f"[rank {dist.get_rank()}] backend={dist.get_backend()} ready_after_predict=True", flush=True)
-    
+
+        
     else:
         trainer = instantiate(
             cfg.trainer,
@@ -324,16 +365,21 @@ def _main(cfg: MyConfig):
         logging.info("Starting trainer.train()...")
 
         ic(trainer.state.global_step)
-        trainer.train()
-        # print("resume_ckpt at call site:", resume_ckpt)
-        # trainer.train(resume_from_checkpoint=resume_ckpt) # finetune from checkpoint without having to load the optimizer/scheduler states
+        print("resume_ckpt at call site:", resume_ckpt)
+        trainer.train(resume_from_checkpoint=resume_ckpt) # finetune from checkpoint without having to load the optimizer/scheduler states
         # trainer.save_model(trainer.args.output_dir)
 
         trainer.evaluate()
 
-@hydra.main(version_base=None, config_path="./configs", config_name="cfg_instructiontuningQA")
+    if cfg.logging.wandb.use_wandb:
+        wandb.finish()
+
+@hydra.main(version_base=None, config_path="configs", config_name="main_cfg")
 def main(cfg: MyConfig) -> None:
-    _main(cfg)
+    if cfg.logging.wandb.use_wandb and cfg.logging.wandb.sweep_id:
+        wandb.agent(cfg.logging.wandb.sweep_id, function=lambda: _main(cfg), count=1)
+    else:
+        _main(cfg)
 
 if __name__ == "__main__":
     main()

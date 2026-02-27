@@ -1,9 +1,8 @@
 import json
-import os, copy
+import os, copy, gc
 from collections import defaultdict, Counter
 from pathlib import Path
 from typing import Optional
-from icecream import ic
 import pandas as pd
 from models.modeling_cls import VLMForCausalLM
 import torch
@@ -257,6 +256,8 @@ class VLMTrainer(Trainer):
         """
         Override the prediction step to handle the VLM model's specific requirements.
         """
+        # Unwrap DataParallel / DistributedDataParallel
+        model = model.module if hasattr(model, "module") else model
 
         gen_kwargs = self._get_gen_kwargs()
         processor_kwargs = self._get_processor_kwargs()
@@ -264,14 +265,14 @@ class VLMTrainer(Trainer):
         device = device.device if device is not None else next(model.parameters()).device
 
         # meta_keys = ("meta_ids", "meta_combo_key", "meta_modalities", "meta_modalities", "meta_uid")
-        meta_keys = ("sample_index", "modality_mask", "qa_type_id", "qa_idx", "qa_question")
+        meta_keys = ("sample_index", "ids", "modality_mask", "qa_type_id", "qa_type", "qa_idx", "qa_question")
         meta_inputs = {k: inputs[k] for k in meta_keys if k in inputs}
         for k,v in meta_inputs.items():
             if isinstance(v, torch.Tensor):
                 meta_inputs[k] = v.detach().cpu().tolist()
 
         # Fire callback here with callback handler
-
+        
         for cb in self.callback_handler.callbacks:
             if hasattr(cb, "on_prediction_step"):
                 try:
@@ -292,6 +293,11 @@ class VLMTrainer(Trainer):
         labels = inputs.pop("labels", None)
         ic(type(inputs["pixel_values"]))
 
+        def _batch_debug_info():
+            ids = meta_inputs.get("ids", "?")
+            mods = meta_inputs.get("modality_mask")
+            return f"ids={ids} modalities={mods}"
+
         # Optional loss (useful for eval(); predict() typically ignores it)
         loss = None
         if prediction_loss_only:
@@ -300,11 +306,14 @@ class VLMTrainer(Trainer):
                 print("[EVAL] labels missing!")
                 return None, None, None
             
-            with torch.no_grad():
-                # Forward pass for loss only — do not disturb generation inputs
-                outputs = model(**{**inputs, "labels": labels})
-                ic(torch.isfinite(outputs.logits).all())
-                loss = outputs.loss.detach()
+            try:
+                with torch.no_grad():
+                    outputs = model(**{**inputs, "labels": labels})
+                    ic(torch.isfinite(outputs.logits).all())
+                    loss = outputs.loss.detach()
+            except torch.cuda.OutOfMemoryError:
+                print(f"[OOM in loss-only step] {_batch_debug_info()}")
+                raise
             return loss, None, None
 
         # ---- GENERATION ----
@@ -312,13 +321,17 @@ class VLMTrainer(Trainer):
         # pad_id = tok.eos_token_id
         
         pad_id = model.pipeline.tokenizer.pad_token_id or model.pipeline.tokenizer.eos_token_id
-        with torch.no_grad():
-            ic(processor_kwargs, gen_kwargs)
-            gen_out, prompt_width = model.generate_from_batch(inputs, processor_kwargs=processor_kwargs, **gen_kwargs)
-            ic(type(gen_out))
-            ic(len(gen_out), gen_out[0].shape)
+        try:
+            with torch.no_grad():
+                ic(processor_kwargs, gen_kwargs)
+                gen_out, prompt_width = model.generate_from_batch(inputs, processor_kwargs=processor_kwargs, **gen_kwargs)
+                ic(type(gen_out))
+                ic(len(gen_out), gen_out[0].shape)
+        except torch.cuda.OutOfMemoryError:
+            print(f"[OOM in generation step] {_batch_debug_info()}")
+            raise
 
-            
+        with torch.no_grad():
             trimmed = gen_out[:, prompt_width:] if prompt_width is not None else gen_out
 
             trimmed = _pad_to_2d_long(trimmed, pad_id)
@@ -394,7 +407,6 @@ class VLMTrainer(Trainer):
                 reset_fn(meta_callback_fn)
 
             # predict on this chunk
-            ic(subset)
             pred = self.predict(subset)
 
 
@@ -405,9 +417,10 @@ class VLMTrainer(Trainer):
             bitm = meta_callback_fn.get_global_bitmasks()
             combos = meta_callback_fn.decode_bitmasks(bitm, sep="+")
             qa_type_ids = meta_callback_fn.get_global_qa_type_id()
+            qa_types = meta_callback_fn.get_global_qa_type()
             qa_idx = meta_callback_fn.get_global_qa_idx()
             qa_questions = meta_callback_fn.get_global_qa_questions()
-            ic(local_idxs, combos, qa_type_ids, qa_idx, qa_questions)
+            ic(local_idxs, combos, qa_type_ids, qa_types, qa_idx, qa_questions)
             # Build per-row fields aligned to subset length
             M = len(subset)
             ids_f  = [None] * M
@@ -422,6 +435,7 @@ class VLMTrainer(Trainer):
 
             has_qa = (
                 len(qa_type_ids) == len(local_idxs) and 
+                len(qa_types) == len(local_idxs) and
                 len(qa_idx) == len(local_idxs) and
                 len(qa_questions) == len(local_idxs)
             )
@@ -453,10 +467,11 @@ class VLMTrainer(Trainer):
                     qid = qa_type_ids[k]
                     qix = qa_idx[k]
                     qques = qa_questions[k]
+                    qtype = qa_types[k]
 
                     qa_type_id_f[local_i] = int(qid) if qid is not None else None
                     qa_idx_f[local_i] = int(qix) if qix is not None else None
-                    qtypes_f[local_i] = ID2TYPE.get(int(qid), "UNKNOWN") if qid is not None else "UNKNOWN"
+                    qtypes_f[local_i] = qtype or (ID2TYPE.get(int(qid), "UNKNOWN") if qid is not None else "UNKNOWN")
                     qa_questions_f[local_i] = qques
 
                 seen.add(local_i)
@@ -485,10 +500,12 @@ class VLMTrainer(Trainer):
 
             # add global index for traceability
             df["global_index"] = idxs
+            df["orig_json_index"] = [dataset.data[idxs[li]].get("_orig_json_idx", idxs[li]) for li in range(M)]
             if meta_callback_fn.collect_qa:
                 df["qa_type_id"] = qa_type_id_f
                 df["qa_idx"]     = qa_idx_f
-                df["qa_type"] = [ID2TYPE.get(int(x), "UNKNOWN") for x in qa_type_id_f]
+                # df["qa_type"] = [ID2TYPE.get(int(x), "UNKNOWN") for x in qa_type_id_f]
+                df["qa_type"] = qtypes_f
 
             ic(df)
             
@@ -581,6 +598,12 @@ class VLMTrainer(Trainer):
                     json.dump(run_summary, f, indent=2)
 
                 print(f"[saved] summary updated -> {summary_path}")
+
+            # Aggressive cleanup between chunks to avoid CUDA fragmentation/OOM in long runs
+            del pred, df, summary, subset
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         if is_main_process():
             print(f"Done. Final predictions at: {save_path}")

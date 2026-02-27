@@ -9,10 +9,10 @@ args:
   _target_: transformers.TrainingArguments
   output_dir: ${train.logdir}
   do_train: true
-  do_eval: true
+  do_eval: false
   do_predict: false
   per_device_train_batch_size: 1
-  per_device_eval_batch_size: 1
+  per_device_eval_batch_size: 2
   gradient_accumulation_steps: 8
   gradient_checkpointing: true
   max_grad_norm: 1.0
@@ -35,15 +35,15 @@ args:
   remove_unused_columns: false
   logging_steps: 1
   logging_strategy: steps
-  eval_strategy: steps
-  eval_steps: 10
-  eval_accumulation_steps: 4
+  # eval_strategy: steps
+  # eval_steps: 2000
+  # eval_accumulation_steps: 16
   # fp16_full_eval: false
   # predict_with_generate: true
   # generation_max_length: 128
   # generation_num_beams: 1
   # eval_do_concat_batches: false
-  save_steps: 700
+  save_steps: 2000
   save_total_limit: 30
   save_strategy: steps
   # metric_for_best_model: "eval_loss"

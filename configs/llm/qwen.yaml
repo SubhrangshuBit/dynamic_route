@@ -1,4 +1,4 @@
-name: "Qwen/Qwen3-VL-2B-Instruct"
+name: "Qwen/Qwen2.5-VL-32B-Instruct"
 ckpt_path: null
 max_new_tokens: ~
 temperature: ~
@@ -17,7 +17,7 @@ load_in_4bit: ~
 load_in_8bit: ~
 llm_int8_skip_modules: ~
 dtype: ~
-attn_implementation: "eager" #"flash_attention_2" #"sdpa"
+attn_implementation: "flash_attention_2" #"sdpa"
 params:
   tensor_parallel_size: 1
   # max_model_len: 262144

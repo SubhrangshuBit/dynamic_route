@@ -116,6 +116,10 @@ class MetaCollectCallbackDDPSafe(TrainerCallback):
         # global buffers: name -> tensor([N_total]) on CPU
         self._global = {}
 
+    def reset(self):
+        self._local = defaultdict(list)
+        self._global = {}
+
     @staticmethod
     def _encode_bitmask(mask_bool_1d: torch.Tensor) -> torch.Tensor:
         m = mask_bool_1d.to(dtype=torch.int64)
@@ -279,17 +283,15 @@ class MetaCollectCallbackDDPSafe(TrainerCallback):
             if qa_type_id is not None:
                 self._local["qa_type_id"].append(qa_type_id)
 
-            qq = inputs.get("qa_question", None)
-            # normalize to list aligned with batch
-            if qq is None:
-                qq = [None] * bsz
-            elif isinstance(qq, (str, bytes)):
-                # single string: broadcast (shouldn't happen, but safe)
-                qq = [qq] * bsz
-            elif not isinstance(qq, (list, tuple)):
-                qq = [str(qq)] * bsz
-
-            self._local["qa_question"].append(list(qq))
+            for str_key in ("qa_question", "qa_type"):
+                val = inputs.get(str_key, None)
+                if val is None:
+                    val = [None] * bsz
+                elif isinstance(val, (str, bytes)):
+                    val = [val] * bsz
+                elif not isinstance(val, (list, tuple)):
+                    val = [str(val)] * bsz
+                self._local[str_key].append(list(val))
 
     def _finalize(self):
         if self._global:
@@ -327,6 +329,9 @@ class MetaCollectCallbackDDPSafe(TrainerCallback):
             self._global["qa_idx"]     = self._gather_1d_padded(local_qa_idx)
             self._global["qa_type_id"] = self._gather_1d_padded(local_qa_tid)
             self._global["qa_question"] = self._gather_strlist_padded(local_qa_question)
+            self._global["qa_type"]     = self._gather_strlist_padded(
+                flatten_preserve_none("qa_type")
+            )
 
         # clear locals (like you asked earlier)
         self._local.clear()
@@ -342,6 +347,8 @@ class MetaCollectCallbackDDPSafe(TrainerCallback):
                 raise RuntimeError(f"qa_type_id length mismatch: {len(self._global['qa_type_id'])} vs {n}")
             if len(self._global["qa_question"]) not in (0, n):
                 raise RuntimeError(f"qa_question length mismatch: {len(self._global['qa_question'])} vs {n}")
+            if len(self._global["qa_type"]) not in (0, n):
+                raise RuntimeError(f"qa_type length mismatch: {len(self._global['qa_type'])} vs {n}")
 
     def on_predict(self, args, state, control, **kwargs):
         barrier_safe()
@@ -369,6 +376,9 @@ class MetaCollectCallbackDDPSafe(TrainerCallback):
 
     def get_global_qa_questions(self):
         return list(self._global.get("qa_question", []))
+
+    def get_global_qa_type(self):
+        return list(self._global.get("qa_type", []))
 
     def decode_bitmasks(self, bitmasks=None, sep="+"):
         if bitmasks is None:

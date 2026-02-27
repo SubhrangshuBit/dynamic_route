@@ -1,7 +1,7 @@
 import argparse
 import json
-from collections import Counter
 from pathlib import Path
+from collections import Counter
 from typing import Dict, List, Tuple
 
 import numpy as np
@@ -41,102 +41,97 @@ def summarize_per_id(records: List[Dict]) -> pd.DataFrame:
         qas = rec.get("QAs", []) or []
 
         n_qas = len(qas)
+        source_variable_counts = Counter()
         qtype_counts = Counter()
         answer_counts = Counter()
+        modality_counts = Counter()
 
         for qa in qas:
+            source_variable = qa.get("Source Variable")
+            if source_variable is not None:
+                source_variable_counts[source_variable] += 1
+            
             qtype_id = qa.get("Question Type ID")
             if qtype_id is not None:
                 qtype_counts[int(qtype_id)] += 1
+            
             ans = qa.get("Answer")
             if ans is not None:
                 answer_counts[str(ans)] += 1
+        
+        # Count modalities
+        for modality in rec.get("modality_map", {}).values():
+            modality_counts[modality] += 1
 
         rows.append(
             {
                 "ID": rec_id,
                 "n_qas": n_qas,
                 "qtype_counts": dict(qtype_counts),
+                "source_variable_counts": dict(source_variable_counts),
                 "answer_counts": dict(answer_counts),
+                "modality_counts": dict(modality_counts),
             }
         )
 
     df = pd.DataFrame(rows)
     return df
 
-
-def _bin_n_qas(n: int) -> str:
-    """Simple binning of QA counts to keep strata reasonable."""
-    if n <= 8:
-        return "low"
-    return "high"
-
-
 def compute_strata(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Derive stratification labels per ID:
-      - binned QA count (low/med/high)
+    Derive stratification labels per ID based on the dominant answer option.
+
+    For each ID the most frequent answer label (e.g. "A", "B", "C") across
+    all its QAs is used as the stratum, so train/test splits preserve the
+    global answer-option distribution.
     """
-    qa_bins: List[str] = []
+    dominant_answers: List[str] = []
 
     for _, row in df.iterrows():
-        qa_bins.append(_bin_n_qas(int(row["n_qas"])))
+        ans_counts: Dict[str, int] = dict(sorted(row.get("answer_counts", {}).items()))
+        if ans_counts:
+            dominant = max(ans_counts, key=ans_counts.get)
+        else:
+            dominant = "NONE"
+        dominant_answers.append(dominant)
 
     df = df.copy()
-
-    df["qa_bin"] = qa_bins
-    df["stratum"] = df["qa_bin"].astype(str)
+    df["dominant_answer"] = dominant_answers
+    df["stratum"] = df["dominant_answer"].astype(str)
     return df
 
 
 def stratified_split_ids(
     df: pd.DataFrame,
     train_frac: float = 0.8,
-    val_frac: float = 0.1,
-    test_frac: float = 0.1,
+    test_frac: float = 0.2,
     seed: int = 42,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Perform stratified splitting on IDs based on the `stratum` column.
+    Perform stratified train/test splitting on IDs based on the `stratum` column.
 
     Returns:
-        train_ids, val_ids, test_ids
+        train_ids, test_ids
     """
-    assert abs(train_frac + val_frac + test_frac - 1.0) < 1e-6, "Fractions must sum to 1."
+    assert abs(train_frac + test_frac - 1.0) < 1e-6, "Fractions must sum to 1."
 
     ids = df["ID"].values
     strata = df["stratum"].values
-
-    # First: train vs temp (val+test)
-    temp_frac = val_frac + test_frac
     stratify = strata if len(np.unique(strata)) > 1 else None
 
-    train_ids, temp_ids, train_strata, temp_strata = train_test_split(
+    train_ids, test_ids = train_test_split(
         ids,
-        strata,
-        test_size=temp_frac,
+        test_size=test_frac,
         random_state=seed,
         stratify=stratify,
     )
 
-    # Second: split temp into val and test
-    val_ratio_within_temp = val_frac / temp_frac if temp_frac > 0 else 0.0
-    stratify_temp = temp_strata if len(np.unique(temp_strata)) > 1 else None
-
-    val_ids, test_ids = train_test_split(
-        temp_ids,
-        test_size=(1.0 - val_ratio_within_temp),
-        random_state=seed + 1,
-        stratify=stratify_temp,
-    )
-
-    return np.array(train_ids), np.array(val_ids), np.array(test_ids)
+    return np.array(train_ids), np.array(test_ids)
 
 
 def materialize_splits(
     records: List[Dict],
     train_ids: np.ndarray,
-    val_ids: np.ndarray,
     test_ids: np.ndarray,
 ) -> Dict[str, List[Dict]]:
     """Map ID sets back to record lists for each split."""
@@ -147,11 +142,9 @@ def materialize_splits(
             raise ValueError(f"Duplicate ID found in records: {rid}")
         id_to_rec[rid] = rec
 
-    split_map = {"train": [], "val": [], "test": []}
+    split_map = {"train": [], "test": []}
     for rid in train_ids:
         split_map["train"].append(id_to_rec[str(rid)])
-    for rid in val_ids:
-        split_map["val"].append(id_to_rec[str(rid)])
     for rid in test_ids:
         split_map["test"].append(id_to_rec[str(rid)])
 
@@ -165,12 +158,9 @@ def validate_splits(
     id_sets = {name: {rec["ID"] for rec in recs} for name, recs in split_records.items()}
 
     # Check for overlaps
-    overlap_train_val = id_sets["train"] & id_sets["val"]
     overlap_train_test = id_sets["train"] & id_sets["test"]
-    overlap_val_test = id_sets["val"] & id_sets["test"]
-
-    if overlap_train_val or overlap_train_test or overlap_val_test:
-        raise ValueError("ID overlap detected between splits.")
+    if overlap_train_test:
+        raise ValueError("ID overlap detected between train and test.")
 
     # Summaries
     for split_name, recs in split_records.items():
@@ -188,12 +178,32 @@ def validate_splits(
                 if ans is not None:
                     answer_counter[str(ans)] += 1
 
+        total_ans = sum(answer_counter.values()) or 1
+        answer_pcts = {k: f"{v / total_ans:.1%}" for k, v in sorted(answer_counter.items())}
+
         print(f"Split: {split_name}")
         print(f"  # IDs:  {n_ids}")
         print(f"  # QAs:  {n_qas}")
         print(f"  Question Type ID distribution: {dict(qtype_counter)}")
-        print(f"  Answer label distribution: {dict(answer_counter)}")
+        print(f"  Answer option distribution:     {dict(answer_counter)}")
+        print(f"  Answer option %:                {answer_pcts}")
         print()
+
+
+def explode_qas(records: List[Dict]) -> List[Dict]:
+    """
+    Explode records so each (ID, QA) pair becomes its own record.
+
+    Every field except ``QAs`` is copied as-is; ``QAs`` becomes a
+    single-element list ``[qa]`` so downstream code that expects the
+    original schema keeps working.
+    """
+    rows: List[Dict] = []
+    for item in records:
+        base = {k: v for k, v in item.items() if k != "QAs"}
+        for qa in item.get("QAs", []):
+            rows.append({**base, "QAs": [qa]})
+    return rows
 
 
 def select_subset_records(records: List[Dict], variables: List[str]) -> List[Dict]:
@@ -235,8 +245,7 @@ def main():
         help="Directory to write split JSON files to.",
     )
     parser.add_argument("--train_frac", type=float, default=0.8, help="Training fraction.")
-    parser.add_argument("--val_frac", type=float, default=0.1, help="Validation fraction.")
-    parser.add_argument("--test_frac", type=float, default=0.1, help="Test fraction.")
+    parser.add_argument("--test_frac", type=float, default=0.2, help="Test fraction.")
     parser.add_argument("--seed", type=int, default=42, help="Random seed.")
 
     args = parser.parse_args()
@@ -261,22 +270,28 @@ def main():
         summary_df = compute_strata(summary_df)
 
         # Split IDs within the subset
-        train_ids, val_ids, test_ids = stratified_split_ids(
+        train_ids, test_ids = stratified_split_ids(
             summary_df,
             train_frac=args.train_frac,
-            val_frac=args.val_frac,
             test_frac=args.test_frac,
             seed=args.seed,
         )
 
         # Materialize and validate
-        split_records = materialize_splits(subset_records, train_ids, val_ids, test_ids)
+        split_records = materialize_splits(subset_records, train_ids, test_ids)
         validate_splits(split_records)
+
+        # Explode QAs: one record per (ID, QA) pair
+        exploded_splits = {}
+        for split_name, recs in split_records.items():
+            exploded = explode_qas(recs)
+            print(f"  {split_name}: {len(recs)} subjects -> {len(exploded)} exploded QA rows")
+            exploded_splits[split_name] = exploded
 
         # Write JSONs under subset-named directory
         subset_dir = output_dir / subset_name
         subset_dir.mkdir(parents=True, exist_ok=True)
-        for split_name, recs in split_records.items():
+        for split_name, recs in exploded_splits.items():
             out_path = subset_dir / f"NACC_conversationsQAs_{split_name}.json"
             with out_path.open("w", encoding="utf-8") as f:
                 json.dump(recs, f, ensure_ascii=False, indent=2)

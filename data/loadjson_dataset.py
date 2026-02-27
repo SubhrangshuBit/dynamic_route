@@ -49,25 +49,36 @@ class RadiologyDataset(Dataset):
                 print(f"Skipping idx {idx} with empty 3Dimage list.")
                 continue
             if not "ID" in row:
-                row["ID"] = str(row['3Dimage'][0].split("/")[7])
-
-            modality_map = row['modality_map']
-            new_modality_map = {}
-
-            for file_name in modality_map:
-                modality = modality_map[file_name]
-                if not modality in cfg.img_modal:
-                    continue
-                if modality in new_modality_map:
-                    new_modality_map[modality].append(file_name)
+                if self.dataset_name.replace("QA", "") == "BMC":
+                    row["ID"] = str(row['3Dimage'][0].split("/")[-2])
+                elif self.dataset_name.replace("QA", "") == "SimonMed":
+                    row["ID"] = str(row['3Dimage'][0].split("/")[6])
                 else:
-                    new_modality_map[modality] = [file_name]
+                    row["ID"] = str(row['3Dimage'][0].split("/")[7])
 
-            if len(new_modality_map) == 0:
+            if self.dataset_name.replace("QA", "") in ["BMC", "SimonMed", "LHMC", "GradientHealth", "NACC"]:
+                modality_map = row['modality_map']
+                # ic(modality_map)
+                new_modality_map = {}
+                for file_name in modality_map:
+                    modality = modality_map[file_name]
+                    if not modality in cfg.img_modal:
+                        continue
+                    if modality in new_modality_map:
+                        new_modality_map[modality].append(file_name)
+                    else:
+                        new_modality_map[modality] = [file_name]
+            else:
+                new_modality_map = {}
+                new_modality_map["T1"] = row['3Dimage']
+
+            # NACC478079 has no incorrect modality mappings, skipping.
+            if len(new_modality_map) == 0 or row["ID"] == "NACC478079":
                 with open("./skipped.txt", "a") as f:
                     f.write(f"Skipping idx {idx} (ID: {row['ID']}) with no valid modalities: {row['modality_map']}\n")
                 continue
             row['modality_map'] = new_modality_map
+            row['_orig_json_idx'] = idx
             self.data.append(row)
 
 
@@ -92,12 +103,22 @@ class RadiologyDataset(Dataset):
             
             
         if len(modality_volumes.keys()) > 0:
+            if self.dataset_name == "BMC":
+                sentence_to_remove = "Based on the complete set of provided images and the clinical context above, please provide a detailed radiological FINDINGS section as you would in a formal radiology report."
+
+            else:
+                sentence_to_remove = "Based on the complete set of provided images and the clinical context above, please provide a detailed radiological FINDINGS as you would in a formal radiology report."
+
             text_input = row['conversations'][0]['value']
+            text_input = text_input.replace(sentence_to_remove, "")
+
+            findings = row['conversations'][1]['value']
 
             data_item = {
                 "id": patient_id,
                 "context": text_input,
                 "image_volumes": modality_volumes,
+                "findings": findings,
                 "sample_index": idx,
             }
 
@@ -107,7 +128,7 @@ class RadiologyDataset(Dataset):
                     qa_idx = random.randrange(len(qa_pairs))
                     assert 0 <= qa_idx < len(qa_pairs), f"[Item {idx}] qa_idx {qa_idx} out of range for {len(qa_pairs)} QA pairs."
                 else:
-                    print("no sampling, only one QA pair available.")
+                    ic("no sampling, only one QA pair available.")
                     qa_idx = 0  # no sampling
 
                 qa = qa_pairs[qa_idx]
@@ -116,8 +137,13 @@ class RadiologyDataset(Dataset):
                 # also copy the fields you’ll need for eval
                 data_item["qa_question"] = qa.get("Question", "")
                 data_item["qa_answer"] = qa.get("Answer", "")
-                data_item["qa_type"] = qa.get("Question Type", "")
-                data_item["qa_type_id"] = qa.get("Question Type ID", -1)
+                if self.dataset_name.replace("QA", "") == "NACC":
+                    data_item["qa_type"] = qa.get("Source Variable", "")
+                    #NOTE: Hardcoded to MCQA for NACC
+                    data_item["qa_type_id"] = 3
+                else:
+                    data_item["qa_type"] = qa.get("Question Type", "")
+                    data_item["qa_type_id"] = qa.get("Question Type ID", -1)
 
             return data_item
         else:
@@ -262,7 +288,7 @@ class RadiologyCollator:
             prompts = [f["qa"]["Question"] for f in features]
             targets = [f["qa"]["Answer"] for f in features]
         else:
-            targets = []
+            targets = [f.get("findings", "") for f in features]
         contexts = [f.get("context") for f in features]
         
 

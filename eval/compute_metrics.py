@@ -1,32 +1,44 @@
-import ast, os, re
 import numpy as np, pandas as pd
-import torch
-from evaluate import load
 from collections import defaultdict
-from typing import Dict, List, Tuple, Any, Callable, Optional
+from typing import Dict, Any
 from icecream import ic
 from dataclasses import dataclass
 from utils import eval_utils as eval
-from utils.dist_utils import is_main_process
 
 IGNORE_INDEX = -100
 
-def _token_f1_stats(pred_norm: str, ref_norm: str):
-    from collections import Counter
-    p = pred_norm.split(); r = ref_norm.split()
-    em = float(p == r)
-    if not p and not r:
-        return em, 1.0, 1.0, 1.0
-    if not p or not r:
-        return em, 0.0, 0.0, 0.0
-
-    pc, rc = Counter(p), Counter(r)
-    overlap = sum((pc & rc).values())
-    prec = overlap / len(p)
-    rec = overlap / len(r)
-    f1 = 0.0 if (prec + rec) == 0 else 2 * prec * rec / (prec + rec)
-    return em, f1, prec, rec
-   
+def _classification_metrics_per_option(pred_norm_list, ref_norm_list):
+    """
+    For single-label A/B/C style answers: compute per-option and macro
+    precision, recall, F1. pred_norm_list and ref_norm_list are lists of
+    normalized strings (e.g. "A", "B", "C").
+    Returns (option_wise, macro_overall) where option_wise is
+    {option: {"precision", "recall", "f1", "support"}} and macro_overall is
+    {"macro_precision", "macro_recall", "macro_f1"}.
+    """
+    pairs = list(zip(pred_norm_list, ref_norm_list))
+    options = sorted(set(p for p, _ in pairs) | set(r for _, r in pairs))
+    option_wise = {}
+    precs, recs, f1s = [], [], []
+    for c in options:
+        tp = sum(1 for p, r in pairs if p == c and r == c)
+        fp = sum(1 for p, r in pairs if p == c and r != c)
+        fn = sum(1 for p, r in pairs if p != c and r == c)
+        support = sum(1 for _, r in pairs if r == c)
+        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = 2 * prec * rec / (prec + rec) if (prec + rec) > 0 else 0.0
+        option_wise[c] = {"precision": prec, "recall": rec, "f1": f1, "support": int(support)}
+        precs.append(prec)
+        recs.append(rec)
+        f1s.append(f1)
+    n = len(options)
+    macro_overall = {
+        "macro_precision": float(np.mean(precs)) if n else 0.0,
+        "macro_recall": float(np.mean(recs)) if n else 0.0,
+        "macro_f1": float(np.mean(f1s)) if n else 0.0,
+    }
+    return option_wise, macro_overall
 
 @dataclass
 class MetricsHandles:
@@ -64,53 +76,66 @@ def compute_qa_metrics(preds, refs, qtypes=None, questions=None, f1_threshold=0.
     fams = [eval.qa_family(qt) for qt in qtypes]
 
     out = defaultdict(list)
-    # --- strict-format "accuracy" for structured QA ---
+    pred_norms, ref_norms = [], []
+    # --- single-label A/B/C: accuracy and normalized labels for classification metrics ---
     for p, r, fam in zip(preds, refs, fams):
         pnorm = eval.norm_by_family(p, fam)
         rnorm = eval.norm_by_family(r, fam)
-        out["acc_strict"].append(float(pnorm == rnorm))
-        em, f1, prec, rec = _token_f1_stats(pnorm, rnorm)
-        out["qa_em"].append(float(em))
-        out["qa_f1"].append(f1)
-        out["qa_precision"].append(prec)
-        out["qa_recall"].append(rec)
-        out["qa_f1_match"].append(float(f1 >= f1_threshold))
-    
+        pred_norms.append(pnorm)
+        ref_norms.append(rnorm)
+        correct = float(pnorm == rnorm)
+        out["acc_strict"].append(correct)
+        # Per-sample: for single-label, EM/F1/P/R are 1 if correct else 0
+        out["qa_em"].append(correct)
+        out["qa_f1"].append(correct)
+        out["qa_precision"].append(correct)
+        out["qa_recall"].append(correct)
+        out["qa_f1_match"].append(float(correct >= f1_threshold))
+
     out["qa_family"] = fams
 
-    # from qa_metrics.pedant import PEDANT 
-    
-    # pedant = PEDANT()
-    # scores = pedant.get_scores(refs, preds, questions)
-    # match_result = pedant.evaluate(refs, preds, questions)
-    # ic(scores, match_result)
-    # out["qa_pedants"].extend(scores)
+    # Option-wise and macro classification metrics (A/B/C)
+    option_wise, macro_overall = _classification_metrics_per_option(pred_norms, ref_norms)
+    accuracy = float(np.mean(out["acc_strict"]))
+
+    # overall mean per metric key (numeric lists only)
+    overall_means = {}
+    for k, v in out.items():
+        if k == "qa_family" or not isinstance(v, list):
+            continue
+        if v and isinstance(v[0], (int, float)):
+            overall_means[k] = float(np.mean(v))
+    overall_means["accuracy"] = accuracy
+    overall_means["macro_precision"] = macro_overall["macro_precision"]
+    overall_means["macro_recall"] = macro_overall["macro_recall"]
+    overall_means["macro_f1"] = macro_overall["macro_f1"]
 
     # group-level summaries by question type (optional)
     qtype_means, family_means = {}, {}
     family_counts, qtype_counts = {}, {}
     if qtypes is not None:
         df = pd.DataFrame({"qtype": qtypes, "family": fams})
-        for k,v in out.items():
-            ic(k, type(v), v if isinstance(v, (float, int)) else len(v))
-        
         for k, v in out.items():
             df[k] = v
         qtype_means = df.groupby("qtype").mean(numeric_only=True).to_dict()
         family_means = df.groupby("family").mean(numeric_only=True).to_dict()
-
-        family_counts = df['family'].value_counts().to_dict()
-        qtype_counts = df['qtype'].value_counts().to_dict()
-
+        family_counts = df["family"].value_counts().to_dict()
+        qtype_counts = df["qtype"].value_counts().to_dict()
 
     summary = {
+        "overall_means": overall_means,
+        "option_wise": option_wise,
+        "macro_precision": macro_overall["macro_precision"],
+        "macro_recall": macro_overall["macro_recall"],
+        "macro_f1": macro_overall["macro_f1"],
         "family_means": family_means,
         "family_counts": family_counts,
         "qtype_means": qtype_means,
-        "qtype_counts": qtype_counts
+        "qtype_counts": qtype_counts,
     }
 
-    return dict(out), summary
+    # return dict(out), summary
+    return dict(overall_means), summary
 
 
 
@@ -168,18 +193,11 @@ def build_compute_metrics_from_cfg(gen_cfg: Dict[str, Any], tokenizer) -> Metric
 
     def compute(eval_pred):
         # For visual QA we only need decoded predictions/labels here;
-        # generic text metrics (BLEU/ROUGE/etc.) are not computed.
         preds_text, refs_text = _postprocess(eval_pred)
-        print("PRED HEAD:", preds_text[0][:80])
-        print("REF  HEAD:", refs_text[0][:80])
-        # corpus, _ = compute_from_texts(enabled, loaders, preds_text, refs_text, return_per_sample=False)
-        # return corpus
-        qa_scores, qa_summary = compute_qa_metrics(preds_text, refs_text)
-        return qa_scores, qa_summary
+        qa_scores, _ = compute_qa_metrics(preds_text, refs_text)
+        return qa_scores
         
     return MetricsHandles(compute=compute, postprocess=_postprocess, enabled=enabled, loaders=loaders)
-
-
 
 def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, ids=None, qtypes=None, qidx=None, questions=None):
     ic(qtypes)
@@ -202,7 +220,8 @@ def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, id
     # corpus, per_sample = compute_from_texts(mh.enabled, mh.loaders, preds, refs, return_per_sample=True)
 
     df = pd.DataFrame({"id": sample_ids, "prediction": preds, "reference": refs})
-    if dataset.loadQA:
+    _is_qa = (dataset is not None and getattr(dataset, "loadQA", False)) or qtypes is not None
+    if _is_qa:
         if qidx is not None:
             df["qa_idx"] = qidx
             ic(questions)
@@ -223,7 +242,7 @@ def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, id
     # corpus_out = dict(corpus)
     corpus_out: Dict[str, Any] = {}
 
-    if dataset.loadQA and qtypes is not None and len(qtypes) > 0:
+    if _is_qa and qtypes is not None and len(qtypes) > 0:
         qa_scores, qa_summary = compute_qa_metrics(preds, refs, qtypes=qtypes, questions=questions)
         for k, v in qa_scores.items():
             df[k] = v
@@ -232,7 +251,5 @@ def build_results_dataframe_from_pred(pred, tokenizer, gen_cfg, dataset=None, id
             corpus_out[f"qa_{k}"] = v
     
     df["corpus_metrics"] = [corpus_out] * len(df)
-    
-    print('corpus: ', corpus_out)
 
     return df, {"n_samples": len(df), "corpus_metrics": corpus_out}

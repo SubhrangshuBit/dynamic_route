@@ -1,12 +1,7 @@
-from collections import defaultdict
-import os
 import re
-from typing import Any, Optional, Dict, List, Tuple
-import math
-import numpy as np
 import torch
-import torch.nn as nn
-from PIL import Image
+from typing import Any, Dict, List
+from collections import defaultdict
 from models.qwenvlnative import QwenVLNativePipeline, volume_to_frames
 
 class QwenVLDictPipeline(QwenVLNativePipeline):
@@ -223,7 +218,7 @@ class QwenVLDictQAPipeline(QwenVLDictPipeline):
                         ctx = str(ctx_b).replace("Clinical context:\n", "")
                     content.append({
                         "type": "text",
-                        "text": f"Clinical context (for reference only; do not restate):\n{ctx}\n\n"
+                        "text": f"Clinical context: {ctx}\n"
                     })
 
             # ---------- 2) Visual elements (keep contiguous) ----------
@@ -262,10 +257,11 @@ class QwenVLDictQAPipeline(QwenVLDictPipeline):
                     modality_info.append(
                         f"{mod}: {n_vol} {'volumes' if n_vol > 1 else 'volume'} ({n_fr} {'frames' if n_fr > 1 else 'frame'})"
                     )
-            modality_str = f"[Available imaging sequences: {', '.join(modality_info)}]" if modality_info else ""
+            modality_str = f"MRI sequences provided: {','.join(modality_info)}" if modality_info else ""
 
             # ---------- 4) Build final user text ----------
             qa = get_qa_for_b(qas, b)
+            ic(qa)
 
             if qa is not None:
                 qtype = self._safe_get(qa, "Question Type", "Question_Type", default="")
@@ -280,10 +276,10 @@ class QwenVLDictQAPipeline(QwenVLDictPipeline):
                 assert question != "", f"Missing question text for sample {b} with qas={qa}"
                 
                 final_text = (
-                    f"{self.cfg.default_fixed_prompt}\n\n"
-                    + ((f"{qa_rule}\n") if qa_rule else "")
-                    + f"{question}\n\n"
-                    + f"{modality_str}"
+                    # f"{self.cfg.default_fixed_prompt}\n\n"
+                    f"\n\n{modality_str}"
+                    + ((f"\n{qa_rule}\n") if qa_rule else "")
+                    + f"Question: {question}\n\n"
                 )
             else:
                 # fallback for RRG or generic usage

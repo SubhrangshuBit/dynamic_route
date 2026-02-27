@@ -2,14 +2,14 @@
 __pycache__/
 wandb/
 outputs/
-checkpoints/
+results/
 skipped.txt
 
 # Notebooks
 notebooks/
 
 # Checkpoints
-*.pt
+checkpoints/
 
 # Data
 dataset/

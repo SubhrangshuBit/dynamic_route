@@ -10,9 +10,9 @@ accum_iter: ~
 num_epochs: 200
 iter_per_epoch: 200
 start_epoch: ~
-debug: False
+debug: True
 deterministic: True
-seed: 42
+seed: 109
 logdir: null
 sampling: "over"
 smote_strategy: ~

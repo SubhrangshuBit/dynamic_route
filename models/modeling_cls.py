@@ -1,7 +1,6 @@
-import os, json
+import os, json, re
 from pathlib import Path
 from typing import Optional, List, Dict, Any
-from icecream import ic
 import torch
 import random
 import torch.nn as nn
@@ -10,7 +9,6 @@ from hydra.utils import instantiate
 from transformers import AutoTokenizer, PretrainedConfig, PreTrainedModel, GenerationConfig
 from transformers.modeling_outputs import CausalLMOutputWithCrossAttentions
 import os, json
-from utils.dist_utils import is_main_process
 from transformers import (
     PreTrainedModel, AutoProcessor, AutoTokenizer, PretrainedConfig
 )
@@ -19,6 +17,82 @@ from models.checkpoint_io import (
     load_hf_trainer_checkpoint_into_pipeline, _load_raw_state_dict
 )
 from models.llm_factory import is_moe_qwen3
+from utils.dist_utils import is_main_process
+
+
+def _collapse_vision_tokens(text: str) -> str:
+    """Replace long runs of repeated vision-pad tokens with a compact summary."""
+    def _collapse(match):
+        tok = match.group(1)
+        count = len(match.group(0)) // len(match.group(1))
+        return f"[{tok} x{count}]"
+    text = re.sub(r"(<\|image_pad\|>){2,}", _collapse, text)
+    text = re.sub(r"(<\|video_pad\|>){2,}", _collapse, text)
+    text = re.sub(r"(<\|placeholder\d*\|>){2,}", _collapse, text)
+    return text
+
+
+def _pretty_print_model_io(tokenizer, *, input_ids=None, output_ids=None,
+                           labels=None, tag="MODEL I/O"):
+    if not is_main_process():
+        return
+
+    sep = "=" * 88
+    B = 0
+    if input_ids is not None and input_ids.numel():
+        B = input_ids.shape[0]
+    elif output_ids is not None and output_ids.numel():
+        B = output_ids.shape[0]
+
+    for i in range(B):
+        # Decode input prompt
+        if input_ids is not None and input_ids.numel():
+            prompt_text = tokenizer.decode(input_ids[i], skip_special_tokens=False)
+            prompt_text = _collapse_vision_tokens(prompt_text)
+        else:
+            prompt_text = "(prompt not available)"
+
+        # Decode generated response (strip trailing padding)
+        response_text = None
+        if output_ids is not None and output_ids.numel():
+            response_ids = output_ids[i]
+            pad_id = tokenizer.pad_token_id
+            if pad_id is not None:
+                mask = response_ids != pad_id
+                if mask.any():
+                    last_real = mask.nonzero(as_tuple=True)[0][-1].item()
+                    response_ids = response_ids[: last_real + 1]
+            response_text = tokenizer.decode(response_ids, skip_special_tokens=False)
+
+        # Decode labels
+        labels_text = None
+        if labels is not None:
+            m = (labels[i] != -100)
+            labels_text = tokenizer.decode(labels[i][m][:200].tolist(), skip_special_tokens=False)
+
+        n_input = input_ids[i].numel() if input_ids is not None and input_ids.numel() else 0
+        n_output = len(response_ids) if response_text is not None else 0
+
+        print(f"\n{sep}")
+        print(f"  [{tag}] SAMPLE {i}  |  input tokens: {n_input}  |  output tokens: {n_output}")
+        print(sep)
+        print(f"  INPUT PROMPT [{n_input} tokens]:")
+        print(sep)
+        for line in prompt_text.splitlines():
+            print(f"  {line}")
+        if response_text is not None:
+            print(sep)
+            print(f"  MODEL RESPONSE [{n_output} tokens]:")
+            print(sep)
+            for line in response_text.splitlines():
+                print(f"  {line}")
+        if labels_text is not None:
+            print(sep)
+            print(f"  LABELS [{m.sum()}/{labels[i].numel()} supervised]:")
+            print(sep)
+            for line in labels_text.splitlines():
+                print(f"  {line}")
+        print(f"{sep}\n")
 
 def _verify_weights(model: PreTrainedModel, ckpt_dir: str,
                     strict_state: bool = True) -> None:
@@ -415,11 +489,12 @@ class VLMForCausalLM(PreTrainedModel):
 
         
         
-        lbl = final_labels
-        mask = (lbl != -100)
-        ic("Supervised tokens:", mask.sum().item(), "/", lbl.numel())
-        ids = lbl[mask][:200].tolist()
-        ic("First supervised text:", self.pipeline.tokenizer.decode(ids, skip_special_tokens=False))
+        if not hasattr(self, "_fwd_io_printed"):
+            self._fwd_io_printed = True
+            _pretty_print_model_io(
+                self.pipeline.tokenizer,
+                input_ids=input_ids, labels=final_labels, tag="TRAIN FWD",
+            )
 
         del inputs_embeds, attn_mask, final_labels, extra_kwargs
 
@@ -449,7 +524,6 @@ class VLMForCausalLM(PreTrainedModel):
         """
         device = self.pipeline.llm.device
         processor_kwargs = processor_kwargs or {}
-        ic(self.pipeline.prepare_generation(batch, **processor_kwargs))
         attn_mask, extra = self.pipeline.prepare_generation(batch, **processor_kwargs)
         extra = extra or {}
 
@@ -525,15 +599,12 @@ class VLMForCausalLM(PreTrainedModel):
             )
 
         
-        i = 0
         prompt_width = input_ids.shape[1] if input_ids is not None else None
-        pl = prompt_width #int(prompt_lens[i])
-        prompt_tail = input_ids[i, max(pl-80, 0):pl]
-        gen_head    = sequences[i, pl:pl+80]
-
-        ic(self.pipeline.tokenizer.decode(prompt_tail, skip_special_tokens=False))
-        ic(self.pipeline.tokenizer.decode(prompt_tail, skip_special_tokens=True))
-        ic(self.pipeline.tokenizer.decode(gen_head, skip_special_tokens=True))
+        gen_only = sequences[:, prompt_width:] if prompt_width else sequences
+        _pretty_print_model_io(
+            self.pipeline.tokenizer,
+            input_ids=input_ids, output_ids=gen_only, tag="GENERATE",
+        )
 
         # ic(sequences.size(1))
 

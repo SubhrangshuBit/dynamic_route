@@ -433,7 +433,7 @@ def main():
     
     # Load data
     df = pd.read_csv(nacc_config["cfg"]["train_path"], low_memory=False, 
-                    usecols=["NACCID", "filenames"] + demographics_cols + imagev_cols)
+                    usecols=["NACCID", "findings", "filenames"] + demographics_cols + imagev_cols)
     
     print(f"Loaded {len(df)} rows from NACC dataset")
     print(f"Imaging evidence columns: {imagev_cols}")

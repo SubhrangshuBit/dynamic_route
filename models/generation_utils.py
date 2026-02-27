@@ -1,9 +1,10 @@
 import torch
 import torch.nn.functional as F
+from sentence_transformers import SentenceTransformer, util
 
 def generate_caption(
     llm,
-    tokenizer,  
+    tokenizer,
     inputs_embeds,
     attention_mask,
     max_new_tokens=50,
