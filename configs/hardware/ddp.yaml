@@ -1,8 +1,0 @@
-num_workers: 4
-device: cuda    # "cuda:0"  ## cuda whose idx is 0
-multi_gpus: "ddp" # "DataParallel"  # {ddp, DataParallel, legacy_ddp, None}
-rank: ~
-world_size: 4
-gpu: ~
-dist_url: "env://"
-master_port: ~

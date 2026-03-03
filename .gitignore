@@ -1,18 +1,21 @@
+# Archive
+archive/
+
 # Cache/Log directories
+scratch/
+.cursor/
 __pycache__/
-wandb/
-outputs/
-results/
-skipped.txt
+save_folder/
 
 # Notebooks
 notebooks/
 
-# Checkpoints
-checkpoints/
+# Baselines
+baselines/
 
 # Data
 dataset/
+*.json
 
-# Archive
-archive/
+# Results
+results/

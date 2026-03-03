@@ -1,58 +1,312 @@
 # coding=utf-8
 
+import os
 import re
 import io
 import base64
+from datetime import datetime
+import yaml
+import argparse
 
-import random
-import torch
 import numpy as np
 from PIL import Image
-# from evaluate import load
-# from RaTEScore import RaTEScore
+import tempfile
+import uuid
+import imageio
+import cv2
+import random
+import torch
+from decord import VideoReader, cpu
+from transformers.video_utils import VideoMetadata
 
 
-# rouge_metric = load("rouge")
-# bertscore_metric = load("bertscore")
-# bleu_metric = load("bleu")
-# meteor_metric = load("meteor")
-# # ratescore = RaTEScore(use_gpu=True if torch.cuda.is_available() else False)
-# ratescore = RaTEScore(use_gpu=False)
+import os
+import uuid
+import numpy as np
+import cv2
+import imageio
+from PIL import Image
 
 
-# def compute_scores_and_save(patient_id, generated, ground_truth):
-#     rouge = rouge_metric.compute(predictions=[generated], references=[ground_truth])
-#     bert = bertscore_metric.compute(predictions=[generated], references=[ground_truth], lang="en", device="cpu")
-#     bleu = bleu_metric.compute(predictions=[generated], references=[[ground_truth]])
-#     meteor = meteor_metric.compute(predictions=[generated], references=[ground_truth])
-#     rate = ratescore.compute_score([generated], [ground_truth])[0]
 
-#     result = {
-#         "ID": patient_id,
-#         "Generated": generated,
-#         "GroundTruth": ground_truth,
-#         "ROUGE_L": rouge["rougeL"],
-#         "ROUGE_1": rouge["rouge1"],
-#         "ROUGE_2": rouge["rouge2"],
-#         "BERTScore_Precision": bert["precision"][0],
-#         "BERTScore_Recall": bert["recall"][0],
-#         "BERTScore_F1": bert["f1"][0],
-#         "BLEU": bleu["bleu"],
-#         "METEOR": meteor["meteor"],
-#         "RaTE_Score": rate,
-#     }
+def normalize_and_resize_frame(frame, target_size=(448, 448)):
+    # Convert to RGB PIL first
+    frame = normalize_frame(frame)
+
+    # Resize to fixed resolution
+    frame = frame.resize(target_size, resample=Image.BILINEAR)
+
+    return frame
+
+
+def normalize_frame(frame):
+    """
+    Convert any input frame to PIL RGB image
+    """
+    if isinstance(frame, Image.Image):
+        return frame.convert("RGB")
+
+    if isinstance(frame, np.ndarray):
+        if frame.ndim == 2:
+            # (H, W) -> (H, W, 3)
+            frame = np.stack([frame]*3, axis=-1)
+
+        elif frame.ndim == 3:
+            if frame.shape[0] == 1:
+                # (1, H, W) -> (H, W, 3)
+                frame = np.repeat(frame, 3, axis=0).transpose(1,2,0)
+            elif frame.shape[0] == 3:
+                # (3, H, W) -> (H, W, 3)
+                frame = frame.transpose(1,2,0)
+            elif frame.shape[2] == 1:
+                # (H, W, 1) -> (H, W, 3)
+                frame = np.repeat(frame, 3, axis=2)
+
+        frame = frame.astype(np.uint8)
+        return Image.fromarray(frame).convert("RGB")
+
+    # Torch tensor
+    try:
+        import torch
+        if torch.is_tensor(frame):
+            frame = frame.detach().cpu().numpy()
+            return normalize_frame(frame)
+    except:
+        pass
+
+    raise ValueError(f"Unsupported frame type: {type(frame)}, shape: {getattr(frame, 'shape', None)}")
+
+
+def generate_unique_video_path(video_folder, prefix="T1", ext=".mp4"):
+    os.makedirs(video_folder, exist_ok=True)
+    while True:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        rand = uuid.uuid4().hex  # 32 hex chars (~128 bits)
+        filename = f"{prefix}_{timestamp}_{rand}{ext}"
+        path = os.path.join(video_folder, filename)
+
+        if not os.path.exists(path):
+            return path
+
+
+def ensure_temporal_multiple(frames, temporal_merge_size):
+    """
+    Ensure number of frames is divisible by temporal_merge_size.
+    Repeats frames cyclically ONLY if needed.
+    """
+    n = len(frames)
+
+    if n == 0:
+        raise ValueError("No frames provided.")
+
+    if n % temporal_merge_size == 0:
+        return frames
+
+    target = ((n // temporal_merge_size) + 1) * temporal_merge_size
+
+    out = list(frames)
+    idx = 0
+    while len(out) < target:
+        out.append(frames[idx % n].copy())
+        idx += 1
+
+    return out
+
+
+def images_to_video(
+    images,
+    image_size=384,
+    temporal_merge_size=8,
+    modality_key="T1",
+    video_folder="/scratch/1043864.1.h200",
+    fps=1,
+    overwrite=False,
+):
+    """
+    Converts a list of PIL images (MRI slices) into a Qwen3-VL-safe video.
+    Ensures:
+      - RGB format
+      - uniform spatial size
+      - temporal dimension divisible by temporal_merge_size
+    """
+
+    if not images:
+        raise ValueError("Empty image list provided.")
+
+    os.makedirs(video_folder, exist_ok=True)
+
+    # -----------------------------
+    # Check if video already exists
+    # -----------------------------
+    if not overwrite:
+        video_path = generate_unique_video_path(video_folder=video_folder, prefix=modality_key)
+        if os.path.exists(video_path):
+            return video_path
+
+    # -----------------------------
+    # Convert to RGB + resize
+    # -----------------------------
+    processed = []
+    try:
+        for img in images:
+        
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+
+            if img.size != (image_size, image_size):
+                img = img.resize((image_size, image_size), Image.BICUBIC)
+
+            processed.append(img)
     
-#     return result
+    except Exception as e:
+        print(f"Images: {images} \n Image type: {type(images)}")
+        raise RuntimeError(f"Error converting image to RGB: {e} in images_to_video function")
+
+    # -----------------------------
+    # Fix temporal dimension
+    # -----------------------------
+    processed = ensure_temporal_multiple(
+        processed,
+        temporal_merge_size=temporal_merge_size
+    )
+
+    # -----------------------------
+    # Write video (OpenCV fast)
+    # -----------------------------
+    video_path = generate_unique_video_path(video_folder=video_folder, prefix=modality_key)
+
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(
+        video_path,
+        fourcc,
+        fps,
+        (image_size, image_size)
+    )
+
+    for img in processed:
+        frame = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+        writer.write(frame)
+
+    writer.release()
+
+    # -----------------------------
+    # Verify frame count
+    # -----------------------------
+    cap = cv2.VideoCapture(video_path)
+    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    cap.release()
+
+    if frame_count != len(processed):
+        # Fallback to imageio (more reliable in some envs)
+        frames = [np.array(img) for img in processed]
+        imageio.mimsave(video_path, frames, fps=fps)
+
+    if frame_count < temporal_merge_size:
+        raise RuntimeError(
+            f"Video has {frame_count} frames, "
+            f"less than temporal_merge_size={temporal_merge_size}"
+        )
+
+    return video_path
 
 
-def set_seeds(seed=42):
-    random.seed(seed)
-    np.random.seed(seed )
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False  # ensures reproducibility
+# def images_to_video(images, image_size=384, video_folder="/scratch/1043864.1.h200"):
+#     """
+#     Convert a list of PIL images to a video file using all images as frames.
+#     Ensures Qwen3-VL minimum frame and size requirements.
+#     Tries OpenCV first; if it produces only one frame, falls back to imageio.
+#     """
+#     if not images:
+#         return None
+
+#     os.makedirs(video_folder, exist_ok=True)
+
+#     # --- Convert and ensure consistent RGB + minimum size ---
+#     safe_images = []
+#     for img in images:
+#         if img.mode != "RGB":
+#             img = img.convert("RGB")
+#         w, h = img.size
+#         if w < 32 or h < 32:
+#             img = img.resize((max(32, w), max(32, h)), Image.BICUBIC)
+#         safe_images.append(img)
+
+#     # --- Determine target (uniform) size ---
+#     # Use the largest width/height to avoid cropping or padding mismatches
+#     # max_w = max(img.width for img in safe_images)
+#     # max_h = max(img.height for img in safe_images)
+#     max_w = image_size
+#     max_h = image_size
+
+#     # --- Resize all images to same size (if needed) ---
+#     uniform_images = [img.resize((max_w, max_h), Image.BICUBIC) for img in safe_images]
+
+#     # --- Ensure ≥ 2 frames ---
+#     if len(uniform_images) == 1:
+#         # print("⚠️ Only one image provided — duplicating it for video creation.")
+#         uniform_images.append(uniform_images[0].copy())
+
+#     # --- Unique video filename ---
+#     video_path = generate_unique_video_path(video_folder)
+#     # print(f"Saving video to: {video_path}")
+
+#     # --- Try OpenCV first ---
+#     fps = 1
+#     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+#     out = cv2.VideoWriter(video_path, fourcc, fps, (max_w, max_h))
+#     for img in uniform_images:
+#         frame = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+#         out.write(frame)
+#     out.release()
+
+#     # --- Check frame count ---
+#     cap = cv2.VideoCapture(video_path)
+#     frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+#     cap.release()
+
+#     # --- Fallback to imageio if OpenCV failed ---
+#     if frame_count < 2:
+#         print(f"⚠️ OpenCV video has only {frame_count} frame(s); falling back to imageio...")
+#         frames = [np.array(img) for img in uniform_images]
+#         imageio.mimsave(video_path, frames, format="FFMPEG", fps=2)
+
+#         # Verify again
+#         try:
+#             reader = imageio.get_reader(video_path)
+#             frame_count = reader.count_frames()
+#             reader.close()
+#         except Exception:
+#             frame_count = len(uniform_images)
+
+#     if frame_count < 2:
+#         raise ValueError(f"❌ Video file only contains {frame_count} frame(s); at least 2 required by Qwen3-VL.")
+
+#     # print(f"✅ Saved valid video ({frame_count} frames, {max_w}×{max_h}) to: {video_path}")
+#     return video_path
+
+
+def load_video_with_metadata(video_path):
+    """Load video metadata using decord"""
+    vr = VideoReader(video_path, ctx=cpu(0))
+
+    total_frames = len(vr)
+    fps = vr.get_avg_fps()
+
+    # Decode one frame to get resolution
+    first_frame = vr[0]  # shape: (H, W, C)
+    height, width = first_frame.shape[:2]
+
+    metadata = VideoMetadata(
+        total_num_frames=total_frames,
+        fps=fps,
+        width=width,
+        height=height,
+        duration=total_frames / fps if fps > 0 else None,
+        video_backend=type(vr).__name__,   # e.g., "VideoReader"
+        frames_indices=list(range(total_frames))
+    )
+
+    return metadata
 
 
 def pil_to_base64_url(pil_img):
@@ -62,23 +316,166 @@ def pil_to_base64_url(pil_img):
     return f"data:image/png;base64,{base64_img}"
 
 
-def select_slices(sample, num_slice):
-    keys = list(sample['image'].keys())
-    selected = []
+def select_slices(sample, sample_key="full_modality_images", num_slice=256):
+    """
+    Select a fixed number of slices from each volume in each modality.
 
-    for key, slices in sample['image'].items():
-        total_slices = len(slices)
-        print(f"The total number of slices for {key} is {total_slices}.")
+    Args:
+        sample (dict): Sample containing modality images.
+        sample_key (str): Key in sample where modality images are stored.
+        num_slice (int): Number of slices to select per volume.
 
-        if total_slices <= num_slice:
-            # Return all slices if we have fewer slices than requested
-            selected.append(list(slices))
-        else:
-            # Generate num_slice indices evenly spaced between 0 and total_slices - 1
-            indices = np.linspace(0, total_slices - 1, num_slice, dtype=int)
-            selected.append([slices[i] for i in indices])
+    Returns:
+        modality_keys (list): List of modality names.
+        volumes_per_modality (list): List of lists of sampled volumes per modality.
+                                     Each volume is a list of slices.
+    """
+    modality_keys = list(sample[sample_key].keys())
+    volumes_per_modality = []
 
-    return keys, selected
+    for modality in modality_keys:
+        volumes = sample[sample_key][modality]
+        sampled_volumes = []
+
+        for vol in volumes:
+            total_slices = len(vol)
+            if total_slices == 0:
+                sampled_volumes.append([])
+            elif total_slices <= num_slice:
+                sampled_volumes.append(list(vol))
+            else:
+                # Pick evenly spaced slices
+                indices = np.linspace(0, total_slices - 1, num_slice, dtype=int)
+                sampled_volumes.append([vol[i] for i in indices])
+
+        volumes_per_modality.append(sampled_volumes)
+
+    return modality_keys, volumes_per_modality
+
+
+def load_config(file_name):
+    """
+    Load parameters and path from the YAML file
+    :param file_name: the name of the YAML file
+    :return config: The configuration info
+    """
+    from string import Template
+
+    with open(file_name, "r") as fopen:
+        config = yaml.load(fopen, Loader=yaml.FullLoader)
+
+    def _resolve(obj, mapping):
+        if isinstance(obj, dict):
+            return {k: _resolve(v, mapping) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_resolve(v, mapping) for v in obj]
+        if isinstance(obj, str):
+            s = Template(obj).safe_substitute({**os.environ, **mapping})
+            return os.path.expandvars(os.path.expanduser(s))
+        return obj
+
+    # Allow "${key}" references to other top-level config keys (e.g. dataset_name)
+    mapping = dict(config) if isinstance(config, dict) else {}
+    config = _resolve(config, mapping)
+    return config
+
+
+# ---------------------------------------------------------------------------
+# Training / tokenization helpers
+# ---------------------------------------------------------------------------
+
+
+def get_assistant_marker_variants(tokenizer, markers=None):
+    """
+    Get token-id variants for assistant turn markers (e.g. chat templates).
+
+    Used to mask prompt tokens in labels so only the assistant reply is trained.
+
+    Args:
+        tokenizer: HuggingFace tokenizer (or processor.tokenizer).
+        markers: Optional list of marker strings. Defaults to common Qwen-style markers.
+
+    Returns:
+        List of (token_id_tuple, length) for each marker variant.
+    """
+    if markers is None:
+        markers = ("<|im_start|>assistant\n", "<|im_start|>assistant")
+    variants = []
+    for s in markers:
+        ids = tokenizer.encode(s, add_special_tokens=False)
+        if ids:
+            variants.append((tuple(ids), len(ids)))
+    return variants
+
+
+def mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants):
+    """
+    Set labels to -100 for all tokens before the assistant reply (and for padding).
+
+    Modifies batch in place and sets batch["labels"]. Ensures at least some tokens
+    remain unmasked (fallback for missing marker).
+
+    Args:
+        batch: Dict with "input_ids" (and optionally "labels"); will get "labels" set.
+        texts: List of raw text strings (one per sequence) for fallback/warnings.
+        pad_token_id: Token id to treat as padding (masked with -100).
+        marker_variants: From get_assistant_marker_variants(tokenizer).
+
+    Returns:
+        The same batch dict with batch["labels"] set.
+    """
+    import warnings
+    labels = batch["input_ids"].clone()
+    for i in range(len(texts)):
+        ids_list = batch["input_ids"][i].tolist()
+        found = False
+        for token_tuple, marker_len in marker_variants:
+            for j in range(len(ids_list) - marker_len + 1):
+                if tuple(ids_list[j : j + marker_len]) == token_tuple:
+                    labels[i, : j + marker_len] = -100
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            warnings.warn(
+                f"Sample {i}: assistant marker not found; training on full sequence."
+            )
+        labels[i][batch["input_ids"][i] == pad_token_id] = -100
+        valid = (labels[i] != -100).sum().item()
+        if valid == 0:
+            for k in range(len(labels[i]) - 1, max(len(labels[i]) - 11, -1), -1):
+                if batch["input_ids"][i][k] != pad_token_id:
+                    labels[i][k] = batch["input_ids"][i][k]
+                    if (labels[i] != -100).sum() >= 5:
+                        break
+    batch["labels"] = labels
+    return batch
+
+
+def compute_token_stats(input_ids, labels, pad_token_id):
+    """
+    Compute token counts for logging (total, answer, prompt, sequence shape).
+
+    Args:
+        input_ids: (batch, seq_len) token ids.
+        labels: (batch, seq_len); -100 is masked.
+        pad_token_id: Padding token id.
+
+    Returns:
+        Tuple (actual_tokens, answer_tokens, prompt_tokens, seq_len, batch_size).
+    """
+    pad_mask = input_ids != pad_token_id
+    actual_tokens = pad_mask.sum().item()
+    answer_tokens = (labels != -100).sum().item()
+    prompt_tokens = actual_tokens - answer_tokens
+    return (
+        actual_tokens,
+        answer_tokens,
+        prompt_tokens,
+        input_ids.shape[-1],
+        input_ids.shape[0],
+    )
 
 
 class CustomStream:
@@ -97,6 +494,61 @@ class CustomStream:
 
     def flush(self):
         pass
+
+
+def str2bool(v):
+    """
+    Convert a string or boolean input into a boolean value.
+
+    This function is useful when parsing command-line arguments where
+    boolean flags might be passed as strings (e.g., "true", "false").
+
+    :param v: The input value to be converted. Can be a string or boolean.
+    :return: A boolean value corresponding to the input.
+    :raises argparse.ArgumentTypeError: If the input string does not match any valid boolean representations.
+    """
+    # Check if the input is already a boolean, and return it as-is
+    if isinstance(v, bool):
+        return v
+
+    # Convert string input to lowercase and check for "truthy" values
+    if v.lower() in ("yes", "true", "t", "1"):
+        return True
+    # Check for "falsy" values
+    elif v.lower() in ("no", "false", "f", "0"):
+        return False
+    # Raise an error for invalid boolean representations
+    else:
+        raise argparse.ArgumentTypeError("Boolean value expected.")
+
+
+def print_parameters(model):
+    """
+    Prints the number of trainable parameters in the model.
+    """
+    # Retrieve a list of all named parameters in the model
+    model_parameters = list(model.named_parameters())
+
+    # Calculate the total number of parameters using a generator expression
+    all_param = sum(p.numel() for _, p in model_parameters)
+
+    # Calculate the total number of trainable parameters using a generator expression
+    # that filters parameters which require gradients
+    trainable_params = sum(p.numel() for _, p in model_parameters if p.requires_grad)
+
+    # Print out the number of trainable parameters, total parameters,
+    # and the percentage of parameters that are trainable
+    # The percentage is formatted to two decimal places
+    print(
+        f"Trainable params: {trainable_params:,} | "
+        f"All params: {all_param:,} | "
+        f"Trainable%: {100 * trainable_params / all_param:.2f}%"
+    )
+
+    print("Trainable modules:")
+    for name, param in model.named_parameters():
+        if param.requires_grad:
+            print("  ", name)
 
 
 def extract_answer(completion, option_range="a-eA-E"):
@@ -564,3 +1016,22 @@ def extract_answer(completion, option_range="a-eA-E"):
 
     # If no patterns match, return None
     return None
+
+
+def pretty_print_qa(prompt_text, model_output, prediction=None, header=None):
+    """
+    Nicely print a single QA example: prompt + model output (+ optional prediction).
+    """
+    sep = "=" * 80
+    if header:
+        print(f"\n{sep}\n{header}\n{sep}")
+    else:
+        print(f"\n{sep}")
+    print("Prompt:\n")
+    print(prompt_text)
+    print("\n" + "-" * 80)
+    print("Model output:\n")
+    print(model_output)
+    if prediction is not None:
+        print("\nPredicted answer:", prediction)
+    print(sep + "\n")

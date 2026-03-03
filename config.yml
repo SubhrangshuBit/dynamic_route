@@ -1,0 +1,92 @@
+# Model info
+model_id : "Qwen/Qwen3-VL-8B-Instruct"
+# eval_checkpoint : "checkpoints/checkpoint-200"
+# LoRA
+use_lora : True
+lora_r : 64
+lora_alpha : 128
+lora_dropout : 0.05
+lora_target_modules : ["q_proj", "v_proj", "k_proj", "o_proj"]
+
+# Dataset info
+dataset_name : "TemporalAtrophy"
+dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_train.json"
+eval_dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_test.json"
+
+# Task
+task : "QA"  # RRG, QA, or ALL
+
+# This is my Hugging Face `read` and `write` tokens. Please replace it to yours.
+# `read` token: for downloading models
+# `write` token: for uploading your models to Hugging Face
+# For your information: https://huggingface.co/settings/tokens
+hf_read_token : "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"  # Hugging Face `read` Token
+hf_write_token : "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"  # Hugging Face `write` Token
+
+# Saving path
+result_dir : "./results"
+save_dir : "./save_folder"
+data_save_dir : "./save_folder/data"
+
+# MRI Configuration
+num_slice : 64
+img_size : 128
+temporal_merge_size : 2
+
+# Training length and number of the generated tokens
+train_max_len : 16384
+
+# Video temp directory (per-sample dirs created under this during training)
+video_folder : "/projectnb/vkolagrp/sbit/dynamic_route/dataset/videos"
+
+# Dataloader workers
+dataloader_num_workers : 8
+
+# Batch size
+train_batch_size : 1
+
+# Number of training epochs
+num_training_epoch : 3
+
+# Optimizer, Learning rate schedule, warm-up ratio
+optim : "paged_adamw_8bit"
+lr_scheduler_type : "cosine"
+warmup_ratio : 0.15
+
+# activation checkpointing
+# When enabled, a lot of memory can be freed at the cost of small decrease in the training speed
+# due to recomputing parts of the graph during back-propagation.
+gradient_checkpointing : True
+# Number of update steps to accumulate the gradients
+gradient_accumulation_steps : 16
+# Max gradient norm
+max_grad_norm: 1.0
+# Initial learning rate
+learning_rate : 0.000005
+# Weight decay to apply to all layers except bias/LayerNorm weights
+weight_decay : 0.1
+
+# Save the model for a number of steps
+save_strategy : "steps"
+# Whether to save the optimizer and scheduler
+save_only_model : True
+# Number of total saved checkpoints
+save_total_limit : 100
+# Number of updates steps before two checkpoint saves
+save_steps : 200
+
+# Log every X updates steps
+logging_steps : 1
+# Logging save platform
+log_save_platform : "tensorboard"
+
+# Output directory where the model predictions and checkpoints will be stored
+# Enable fp16/bf16 training (set bf16 to True with an A100)
+# Whether to use fp16 16-bit (mixed) precision training instead of 32-bit training.
+fp16 : False
+# Whether to use bf16 16-bit (mixed) precision training instead of 32-bit training. Requires Ampere or higher
+# NVIDIA architecture or using CPU (use_cpu) or Ascend NPU. This is an experimental API and it may change.
+bf16 : True
+
+# Choose which GPU to use
+device_map : "auto"

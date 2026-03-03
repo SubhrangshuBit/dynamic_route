@@ -1,7 +1,0 @@
-_target_: data.loadjson_dataset.RadiologyCollator
-_partial_: true
-img_modal: ${dataset.cfg.img_modal}
-img_size: ${dataset.cfg.img_size}
-max_length: 512
-loadQA: True
-return_meta: True
