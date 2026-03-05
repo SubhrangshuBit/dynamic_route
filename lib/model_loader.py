@@ -19,7 +19,7 @@ from transformers import (
     TrainingArguments,
 )
 
-from lib.prompt_file import SYSTEM_PROMPT_QA
+from lib.prompt_file import SYSTEM_PROMPT_QA, prompts_list
 from utils.utils import (
     compute_token_stats,
     get_assistant_marker_variants,
@@ -243,8 +243,9 @@ class MRIVideoDataset(Dataset):
         self.processor = processor
         self.num_slice = config.get("num_slice")
         self.img_size = config.get("img_size")
-        self.video_folder = config.get("video_folder", "/scratch/1043864.1.h200")
         self.temporal_merge_size = config.get("temporal_merge_size", 8)
+        self.video_folder = config.get("video_folder", "/scratch/1043864.1.h200").format(dataset_name=config.get("dataset_name"))
+        os.makedirs(self.video_folder, exist_ok=True)
 
     def __len__(self):
         return len(self.dataset)
@@ -266,8 +267,9 @@ class MRIVideoDataset(Dataset):
             # Load video bytes into memory before tmpdir is deleted
             videos_bytes = [open(p, "rb").read() for p in videos]
 
+        system_prompt = SYSTEM_PROMPT_QA + "\n\n" + prompts_list["Multiple Choice QA"]
         conv = [
-            {"role": "system", "content": SYSTEM_PROMPT_QA},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": content_chunks},
             {"role": "assistant", "content": example["qa"]["Answer"]},
         ]
@@ -318,7 +320,7 @@ def trainer_loader(config, model, processor, dataset, task, num_training_epoch):
 
         texts = [ex["text"] for ex in examples]
         # Write in-memory video bytes to a batch temp dir so processor can read paths
-        tmpdir = tempfile.TemporaryDirectory(dir=config.get("video_folder"))
+        tmpdir = tempfile.TemporaryDirectory(dir=config.get("video_folder").format(dataset_name=config.get("dataset_name")))
         video_paths_per_sample = []
         for i, ex in enumerate(examples):
             paths = []
@@ -435,30 +437,35 @@ def trainer_loader(config, model, processor, dataset, task, num_training_epoch):
     # ==========================================
     ddp_find_unused = config.get("ddp_find_unused_parameters", True)
     args = TrainingArguments(
-        output_dir=config.get("save_dir"),
-        num_train_epochs=num_training_epoch,
-        per_device_train_batch_size=config.get("train_batch_size"),
-        per_device_eval_batch_size=1,
-        gradient_accumulation_steps=config.get("gradient_accumulation_steps"),
-        gradient_checkpointing=config.get("gradient_checkpointing"),
-        optim=config.get("optim"),
+        # Save directory
         logging_steps=config.get("logging_steps"),
-        learning_rate=config.get("learning_rate"),
-        weight_decay=config.get("weight_decay"),
+        report_to=config.get("log_save_platform"),
+        label_names=["labels"],
+        remove_unused_columns=False,
+        save_steps=config.get("save_steps"),
+        save_strategy=config.get("save_strategy"),
+        save_only_model=config.get("save_only_model"),
+        save_total_limit=config.get("save_total_limit"),
+        output_dir=config.get("save_dir").format(dataset_name=config.get("dataset_name")),
+        # Train
         bf16=config.get("bf16"),
         fp16=config.get("fp16"),
-        bf16_full_eval=True,
-        max_grad_norm=config.get("max_grad_norm"),
-        warmup_ratio=config.get("warmup_ratio"),
-        lr_scheduler_type=config.get("lr_scheduler_type"),
-        report_to=config.get("log_save_platform"),
-        remove_unused_columns=False,
-        label_names=["labels"],
-        save_strategy=config.get("save_strategy"),
-        save_steps=config.get("save_steps"),
-        save_total_limit=config.get("save_total_limit"),
-        dataloader_num_workers=dataloader_num_workers,
+        num_train_epochs=num_training_epoch,
         ddp_find_unused_parameters=ddp_find_unused,
+        dataloader_num_workers=dataloader_num_workers,
+        per_device_train_batch_size=config.get("train_batch_size"),
+        # Grad
+        optim=config.get("optim"),
+        weight_decay=config.get("weight_decay"),
+        warmup_ratio=config.get("warmup_ratio"),
+        max_grad_norm=config.get("max_grad_norm"),
+        learning_rate=config.get("learning_rate"),
+        lr_scheduler_type=config.get("lr_scheduler_type"),
+        gradient_checkpointing=config.get("gradient_checkpointing"),
+        gradient_accumulation_steps=config.get("gradient_accumulation_steps"),
+        # Eval
+        bf16_full_eval=True,
+        per_device_eval_batch_size=1,
     )
     if config.get("use_lora", False):
         model.enable_input_require_grads()

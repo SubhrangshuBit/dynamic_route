@@ -21,10 +21,9 @@ Task: Answer questions based strictly on visual findings in the provided MRI ima
 
 Rules:
 * Base your answer only on what you observe in the imaging
-* Do not infer not visible in the provided sequences
-* If the imaging sequences are insufficient to answer the question, indicate this
+* Do not infer findings that are not visible in the provided sequences
 * Do not explain your reasoning or add commentary
-* Use only the option letter in your response (e.g., "A", "B", or "C")
+* If the imaging sequences are insufficient to answer the question, indicate this
 """
 
 SYSTEM_PROMPT_QA_OLD = """
@@ -68,7 +67,7 @@ The output must consist ONLY of the answer, with no additional text.
 prompts_list = {
     "Factual QA": "- Provide a concise, complete sentence answer",
     "Yes/No QA": '- Answer with only "Yes" or "No"',
-    "Multiple Choice QA": '- Answer with only the option letter (A, B, C, or D)',
+    "Multiple Choice QA": '- Use only the option letter in your response (e.g., "A", "B", or "C")',
     "Classification": '- Answer with only the category name',
     "True/False": '- Answer with only "True" or "False"',
     "Extraction": "- Extract and return only the relevant phrase",

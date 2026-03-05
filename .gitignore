@@ -6,6 +6,7 @@ scratch/
 .cursor/
 __pycache__/
 save_folder/
+vllm_cache/
 
 # Notebooks
 notebooks/

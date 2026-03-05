@@ -54,13 +54,16 @@ def main(config):
     )
 
     # Start the training process
-    trainer.train()
+    if config.get("resume_from_checkpoint", False):
+        trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
+    else:
+        trainer.train()
 
 
 if __name__ == "__main__":
     # Load the configuration
     config = load_config(file_name="config.yml")
-    result_dir = config.get("result_dir")
+    logs_dir = config.get("logs_save_dir").format(dataset_name=config.get("dataset_name"))
     hf_read_token = config.get("hf_read_token")
 
     # get the current working directory
@@ -78,7 +81,7 @@ if __name__ == "__main__":
     time = datetime.now()
 
     # Create a subdirectory with the current date
-    dir = os.path.join(result_dir, time.strftime("%Y-%m-%d"))
+    dir = os.path.join(logs_dir + "train", time.strftime("%Y-%m-%d"))
     os.makedirs(dir, exist_ok=True)
 
     # Create a log file with the exact time as the file name

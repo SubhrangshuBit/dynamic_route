@@ -116,7 +116,7 @@ def ensure_temporal_multiple(frames, temporal_merge_size):
 def images_to_video(
     images,
     image_size=384,
-    temporal_merge_size=8,
+    temporal_merge_size=2,
     modality_key="T1",
     video_folder="/scratch/1043864.1.h200",
     fps=1,

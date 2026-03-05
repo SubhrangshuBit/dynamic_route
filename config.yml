@@ -1,15 +1,16 @@
 # Model info
 model_id : "Qwen/Qwen3-VL-8B-Instruct"
-# eval_checkpoint : "checkpoints/checkpoint-200"
+
 # LoRA
-use_lora : True
+lora_path : "./save_folder/checkpoints/${dataset_name}/checkpoint-100"
+use_lora : False
 lora_r : 64
 lora_alpha : 128
 lora_dropout : 0.05
 lora_target_modules : ["q_proj", "v_proj", "k_proj", "o_proj"]
 
 # Dataset info
-dataset_name : "TemporalAtrophy"
+dataset_name : "Hemorrhage"
 dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_train.json"
 eval_dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_test.json"
 
@@ -24,23 +25,24 @@ hf_read_token : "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"  # Hugging Face `read` T
 hf_write_token : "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"  # Hugging Face `write` Token
 
 # Saving path
-result_dir : "./results"
-save_dir : "./save_folder"
-data_save_dir : "./save_folder/data"
+result_dir : "./results/${dataset_name}/"
+save_dir : "./save_folder/checkpoints/${dataset_name}/"
+logs_save_dir : "./save_folder/logs/${dataset_name}/"
+video_folder : "./vllm_cache/${dataset_name}"
+
+# Resume from checkpoint
+# resume_from_checkpoint : "${save_dir}/checkpoint-100/"
 
 # MRI Configuration
-num_slice : 64
+num_slice : 128
 img_size : 128
 temporal_merge_size : 2
 
 # Training length and number of the generated tokens
-train_max_len : 16384
-
-# Video temp directory (per-sample dirs created under this during training)
-video_folder : "/projectnb/vkolagrp/sbit/dynamic_route/dataset/videos"
+train_max_len : 32768 #16384
 
 # Dataloader workers
-dataloader_num_workers : 8
+dataloader_num_workers : 6
 
 # Batch size
 train_batch_size : 1
@@ -69,11 +71,11 @@ weight_decay : 0.1
 # Save the model for a number of steps
 save_strategy : "steps"
 # Whether to save the optimizer and scheduler
-save_only_model : True
+save_only_model : False
 # Number of total saved checkpoints
-save_total_limit : 100
+save_total_limit : 10
 # Number of updates steps before two checkpoint saves
-save_steps : 200
+save_steps : 100
 
 # Log every X updates steps
 logging_steps : 1
