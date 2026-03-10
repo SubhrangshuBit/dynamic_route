@@ -11,7 +11,7 @@ import torch
 from datetime import datetime
 
 from lib.data_manager import RadiologyDataset
-from lib.model_loader import load_model, trainer_loader, MRIVideoDataset
+from lib.model_loader import load_model, trainer_loader, MRIVideoDataset, kfold_trainer_loader
 from utils.utils import CustomStream, load_config
 
 
@@ -44,20 +44,44 @@ def main(config):
 
     dataset = MRIVideoDataset(dataset, config, processor)
 
-    trainer = trainer_loader(
-        config,
-        model=model,
-        processor=processor,
-        dataset=dataset,
-        task=task,
-        num_training_epoch=num_training_epoch
-    )
+    use_kfold = config.get("use_kfold", False)
 
-    # Start the training process
-    if config.get("resume_from_checkpoint", False):
-        trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
+    if use_kfold:
+        n_splits = config.get("n_splits", 5)
+        print(f"Starting {n_splits}-fold cross validation...")
+        
+        # Free the initial model to save GPU memory since kfold_trainer_loader loads a fresh model per fold
+        del model
+        import gc
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+        kfold_trainer_loader(
+            config=config,
+            processor=processor,
+            dataset=dataset,
+            labels=getattr(dataset, "labels", None),
+            task=task,
+            num_training_epoch=num_training_epoch,
+            n_splits=n_splits
+        )
     else:
-        trainer.train()
+        trainer = trainer_loader(
+            config,
+            model=model,
+            processor=processor,
+            dataset=dataset,
+            labels=getattr(dataset, "labels", None),
+            task=task,
+            num_training_epoch=num_training_epoch
+        )
+
+        # Start the training process
+        if config.get("resume_from_checkpoint", False):
+            trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
+        else:
+            trainer.train()
 
 
 if __name__ == "__main__":

@@ -7,270 +7,37 @@ Loads a RadiologyDataset, builds multimodal prompts (clinical context + MRI
 videos per modality), runs vLLM chat inference, extracts multiple-choice
 answers, and computes accuracy / precision / recall / F1. Results are saved
 per batch and aggregated to a single JSON.
+
+Includes a video-ablation verification pass: for a configurable number of
+samples, inference is run twice — once with MRI videos (standard), once with
+all video content stripped (text-only). If predictions are identical the model
+is answering from language/question priors rather than visual features.
 """
 
-import argparse
 import os
-import json
-import shutil
 import sys
-import warnings
+import json
+import argparse
 from datetime import datetime
 from logging import DEBUG, INFO, basicConfig
 
 import torch
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    precision_score,
-    recall_score,
-)
 from vllm import LLM, SamplingParams
-from transformers import AutoModelForImageTextToText, AutoProcessor
-from peft import PeftModel
 
 from lib.data_manager import RadiologyDataset
-from lib.prompt_file import SYSTEM_PROMPT_QA, prompts_list
-from utils.utils import (
-    CustomStream,
-    extract_answer,
-    images_to_video,
-    load_config,
-    pretty_print_qa,
-    select_slices,
+from utils.utils import CustomStream, extract_answer, load_config, pretty_print_qa
+from utils.evaluation import (
+    build_prompts_for_batch,
+    cleanup_video_dirs,
+    compute_metrics,
+    run_batch_inference,
+    run_video_ablation,
+    save_ablation_summary,
+    save_all_results,
+    save_batch_results,
+    _resolve_lora_to_merged_path,
+    print_prompt_inspection,
 )
-
-
-# =============================================================================
-# Prompt building
-# =============================================================================
-
-def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
-    """
-    Build vLLM chat prompts and write temporary videos for one batch of samples.
-
-    Each prompt is [system, user] with user content = clinical context +
-    modality list + per-modality video placeholders (file:// URLs) + question.
-    Videos are written under video_folder / {start_idx + sample_id}.
-
-    Args:
-        batch: List of sample dicts from RadiologyDataset (id, clinical_context,
-            full_modality_images, qa, ...).
-        start_idx: Starting index in the full dataset (for paths and logging).
-        args: Object with max_num_slices, image_size, temporal_merge_size (optional).
-        video_folder: Base directory for temporary video files.
-
-    Returns:
-        (prompts, batch_video_dirs): List of chat prompts (list of role/content dicts)
-        and set of temporary video directories to remove later.
-    """
-    batch_video_paths = set()
-    batch_video_dirs = set()
-    prompts = []
-
-    for sample_id, sample in enumerate(batch):
-        global_idx = start_idx + sample_id
-        system_prompt = SYSTEM_PROMPT_QA + "\n\n" + prompts_list["Multiple Choice QA"]
-        conversation = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": []},
-        ]
-
-        image_keys = list(sample["full_modality_images"].keys())
-        modalities_str = ", ".join(image_keys)
-        content = [
-            {
-                "type": "text",
-                "text": (
-                    f"{sample['clinical_context'].strip()}\n"
-                    f"MRI Study:\n"
-                    f"- Imaging sequences: {modalities_str}.\n"
-                ),
-            },
-        ]
-
-        num_slice = args.max_num_slices
-        if len(image_keys) > 10:
-            num_slice = args.max_num_slices // 2
-        if args.max_num_slices == 1:
-            num_slice = 1
-
-        modality_keys, volumes_per_modality = select_slices(sample=sample, num_slice=num_slice)
-        for modality_name, volumes in zip(modality_keys, volumes_per_modality):
-            content.append({"type": "text", "text": f"\nSequence: {modality_name}\n"})
-            for vol_idx, volume_slices in enumerate(volumes):
-                if isinstance(volume_slices, list) and volume_slices and isinstance(volume_slices[0], list):
-                    volume_slices = [frame for volume in volume_slices for frame in volume]
-                if not volume_slices:
-                    continue
-                content.append({"type": "text", "text": f"Volume {vol_idx + 1} ({modality_name}):\n"})
-
-                cache_key = f"{sample['id']}_{modality_name}_{vol_idx}"
-                video_file = video_cache.get(cache_key)
-                if video_file is None:
-                    video_file = images_to_video(
-                        images=volume_slices,
-                        image_size=args.img_size,
-                        video_folder=video_folder + f"/{sample['id']}",
-                        modality_key=modality_name,
-                        fps=1,
-                    )
-                    if video_file:
-                        video_file = os.path.abspath(video_file)
-                        video_cache[cache_key] = video_file
-
-                if video_file:
-                    batch_video_paths.add(video_file)
-                    batch_video_dirs.add(os.path.dirname(video_file))
-                    content.append({"type": "video_url", "video_url": {"url": f"file://{video_file}"}})
-        content.append({"type": "text", "text": f"\nQuestion: {sample['qa']['Question']}\n"})
-        conversation[1]["content"] = content
-        prompts.append(conversation)
-
-    return prompts, batch_video_dirs
-
-
-def print_prompt_inspection(prompts, max_preview=1):
-    """
-    Print structure and a short preview of the first few prompts (for debugging).
-
-    Args:
-        prompts: List of chat prompts (list of {role, content}).
-        max_preview: Number of prompts to inspect in detail.
-    """
-    print("\n" + "=" * 80)
-    print("PROMPT INSPECTION")
-    print("=" * 80)
-    for idx, prompt in enumerate(prompts[:max_preview]):
-        print(f"\n--- Prompt {idx} ---")
-        print(f"Type: {type(prompt)}")
-        print(f"Structure: {json.dumps(prompt, indent=2, default=str)}")
-        for msg in prompt:
-            content = msg.get("content", None)
-            if isinstance(content, str):
-                print("Content is STRING (1 item)")
-                continue
-            if not isinstance(content, list):
-                print(f"Unknown content type: {type(content)}")
-                continue
-            print(f"Number of content items: {len(content)}")
-            for i, item in enumerate(content):
-                if not isinstance(item, dict):
-                    continue
-                ctype = item.get("type", "unknown")
-                if ctype == "text":
-                    text = item.get("text", "")
-                    print(f"  [{i}] text: {text.replace(chr(10), ' ')[:80]}...")
-                elif ctype == "video_url":
-                    url = (item.get("video_url") or {}).get("url", "")
-                    print(f"  [{i}] video_url: {url}")
-    print("=" * 80 + "\n")
-
-
-# =============================================================================
-# Inference and metrics
-# =============================================================================
-
-def _resolve_lora_to_merged_path(model_name_or_path, config):
-    """
-    If model_name_or_path is a PEFT/LoRA checkpoint, merge with base model and
-    return path to merged checkpoint. Otherwise return the input as-is.
-    """
-    path = os.path.abspath(os.path.expanduser(model_name_or_path))
-    adapter_config = os.path.join(path, "adapter_config.json")
-    if not os.path.isdir(path) or not os.path.isfile(adapter_config):
-        return model_name_or_path
-
-    with open(adapter_config, encoding="utf-8") as f:
-        adapter_cfg = json.load(f)
-    base_model_id = config.get("model_id") or adapter_cfg.get("base_model_name_or_path")
-    if not base_model_id:
-        return model_name_or_path
-
-    merged_dir = path.rstrip(os.sep) + "-merged"
-    if os.path.isdir(merged_dir) and os.path.isfile(os.path.join(merged_dir, "config.json")):
-        return merged_dir
-
-    print(f"Merging LoRA adapter {path} with base {base_model_id} -> {merged_dir}")
-    base_model = AutoModelForImageTextToText.from_pretrained(
-        base_model_id,
-        torch_dtype=torch.bfloat16,
-        trust_remote_code=True,
-    )
-    peft_model = PeftModel.from_pretrained(base_model, path)
-    merged_model = peft_model.merge_and_unload()
-    merged_model.save_pretrained(merged_dir)
-    processor = AutoProcessor.from_pretrained(base_model_id, trust_remote_code=True)
-    processor.save_pretrained(merged_dir)
-    del base_model, peft_model, merged_model
-    torch.cuda.empty_cache()
-    return merged_dir
-
-def run_batch_inference(llm, prompts, sampling_params):
-    """
-    Run vLLM chat completion on a list of prompts.
-
-    Args:
-        llm: vLLM LLM instance.
-        prompts: List of chat conversations (list of role/content).
-        sampling_params: SamplingParams (temperature, max_tokens, etc.).
-
-    Returns:
-        List of response objects (each with .outputs[0].text).
-    """
-    return llm.chat(
-        prompts,
-        sampling_params,
-        chat_template_content_format="qwen",
-        use_tqdm=True,
-    )
-
-
-def compute_metrics(ground_truths, predictions):
-    """
-    Compute classification metrics (accuracy, macro precision/recall/F1).
-
-    Args:
-        ground_truths: List of gold labels (e.g. "A", "B", "C").
-        predictions: List of predicted labels (same length).
-
-    Returns:
-        Dict with keys accuracy, precision, recall, f1 (float).
-    """
-    return {
-        "accuracy": accuracy_score(ground_truths, predictions),
-        "precision": precision_score(ground_truths, predictions, average="macro", zero_division=0),
-        "recall": recall_score(ground_truths, predictions, average="macro", zero_division=0),
-        "f1": f1_score(ground_truths, predictions, average="macro", zero_division=0),
-    }
-
-
-def save_batch_results(results, save_dir, start_idx, end_idx):
-    """Write one JSON file for the batch (results list). Returns path."""
-    os.makedirs(save_dir, exist_ok=True)
-    path = os.path.join(save_dir, f"results_{start_idx}_{end_idx}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(results, f, ensure_ascii=False, indent=4)
-    return path
-
-
-def save_all_results(all_results, save_dir):
-    """Write aggregated all_results.json. Returns path."""
-    os.makedirs(save_dir, exist_ok=True)
-    path = os.path.join(save_dir, "all_results.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(all_results, f, ensure_ascii=False, indent=4)
-    return path
-
-
-def cleanup_video_dirs(dirs):
-    """Remove temporary video directories. Logs warnings on failure."""
-    for dpath in dirs:
-        try:
-            if os.path.exists(dpath):
-                shutil.rmtree(dpath)
-        except OSError as e:
-            warnings.warn(f"Failed to remove temporary video directory {dpath}: {e}")
 
 
 # =============================================================================
@@ -282,6 +49,11 @@ def main(args, dataset, llm, video_folder):
     Run evaluation over the full dataset in batches: build prompts, run vLLM,
     extract answers, compute metrics, and save results.
 
+    When args.ablation_samples > 0, a video-ablation verification pass is run
+    on the first N samples: inference is repeated with all video content stripped,
+    and predictions are compared to detect whether the model is using visual
+    features or answering from language priors.
+
     Args:
         args: Parsed args (model_name, dataset_name, max_num_slices, etc.).
         dataset: RadiologyDataset instance.
@@ -291,19 +63,27 @@ def main(args, dataset, llm, video_folder):
     predictions = []
     ground_truths = []
     all_results = []
+    all_ablation_records = []
     batch_size = 128
     num_samples = len(dataset)
     all_batch_video_dirs = set()
-    
+    ablation_samples_remaining = args.ablation_samples
+    ablation_queue = []  # collect samples/prompts/preds for a single ablation pass after eval
+
     if args.use_lora:
+        if isinstance(args.lora_path, (list, tuple)):
+            lora_name = "+".join(str(p).split("/")[-1] for p in args.lora_path)
+        else:
+            lora_name = args.lora_path.split("/")[-1]
         save_dir = os.path.join(
-            args.result_dir, 
-            args.model_name.split("/")[-1] + f"_lora={args.use_lora}", 
-            args.lora_path.split("/")[-1].replace("-", "_")
+            args.result_dir,
+            args.model_name.split("/")[-1] + f"_lora={args.use_lora}",
+            lora_name.replace("-", "_")
         )
     else:
         save_dir = os.path.join(args.result_dir, args.model_name.split("/")[-1] + f"_lora={args.use_lora}")
 
+    sampling_params = SamplingParams(temperature=0, top_p=1, max_tokens=args.max_tokens)
 
     # Cache videos per (id, modality, volume) so repeated questions on the same
     # NACCID reuse the same MRI videos instead of rewriting them.
@@ -324,7 +104,6 @@ def main(args, dataset, llm, video_folder):
         all_batch_video_dirs.update(batch_video_dirs)
         print_prompt_inspection(prompts)
 
-        sampling_params = SamplingParams(temperature=0, top_p=1, max_tokens=args.max_tokens)
         outputs = run_batch_inference(llm, prompts, sampling_params)
 
         batch_predictions = []
@@ -368,6 +147,19 @@ def main(args, dataset, llm, video_folder):
         path = save_batch_results(results, save_dir, start_idx, end_idx)
         print(f"Saved batch output: {path}")
 
+        # ------------------------------------------------------------------
+        # Collect ablation samples to run AFTER full-video evaluation
+        # ------------------------------------------------------------------
+        if ablation_samples_remaining > 0:
+            n_ablate = min(len(batch), ablation_samples_remaining)
+            ablation_queue.append({
+                    "prompts": prompts[:n_ablate],
+                    "batch": batch[:n_ablate],
+                    "preds": batch_predictions[:n_ablate],
+                    "start_idx": start_idx,
+                })
+            ablation_samples_remaining -= len(batch)
+
     final_metrics = compute_metrics(ground_truths, predictions)
     print(f"FINAL Accuracy:  {final_metrics['accuracy']:.4f}")
     print(f"FINAL Precision: {final_metrics['precision']:.4f}")
@@ -375,6 +167,32 @@ def main(args, dataset, llm, video_folder):
     print(f"FINAL F1-score:  {final_metrics['f1']:.4f}")
     path = save_all_results(all_results, save_dir)
     print(f"Saved all results: {path}")
+
+    # ------------------------------------------------------------------
+    # Run video ablation AFTER full evaluation (text-only vs with-video)
+    # ------------------------------------------------------------------
+    if ablation_queue:
+        print("\n" + "=" * 80)
+        print(f"ABLATION PASS — running {sum(len(q['batch']) for q in ablation_queue)} samples "
+              f"across {len(ablation_queue)} queued batch(es)")
+        print("=" * 80)
+        for entry in ablation_queue:
+            ablation_records = run_video_ablation(
+                llm=llm,
+                prompts=entry["prompts"],
+                batch=entry["batch"],
+                sampling_params=sampling_params,
+                preds_with_video=entry["preds"],
+                save_dir=save_dir,
+                start_idx=entry["start_idx"],
+            )
+            all_ablation_records.extend(ablation_records)
+    # ------------------------------------------------------------------
+    # Ablation summary across all ablated samples
+    # ------------------------------------------------------------------
+    if all_ablation_records:
+        save_ablation_summary(all_ablation_records, save_dir)
+
     cleanup_video_dirs(all_batch_video_dirs)
 
 
@@ -404,13 +222,19 @@ if __name__ == "__main__":
     parser.add_argument("--dataset_path", type=str, default=None, help="Path to NACC JSON dataset")
     parser.add_argument("--max_num_slices", type=int, default=256, help="Max slices per modality")
     parser.add_argument("--img_size", type=int, default=128, help="Image size")
-    
+
     # Saving path
     parser.add_argument("--logs_save_dir", type=str, default=None, help="Logs directory")
     parser.add_argument("--result_dir", type=str, default=None, help="Result directory")
     parser.add_argument("--save_dir", type=str, default=None, help="Checkpoint directory")
     parser.add_argument("--video_folder", type=str, default=None, help="Temporary video directory")
-    
+
+    # Ablation
+    parser.add_argument(
+        "--ablation_samples", type=int, default=256,
+        help="Number of samples to run video-ablation verification on (0 to disable).",
+    )
+
     args = parser.parse_args()
 
     config_path = "config.yml"
@@ -419,12 +243,17 @@ if __name__ == "__main__":
     args.model_name = args.model_name or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
     args.use_lora = args.use_lora or config.get("use_lora", False)
     args.save_dir = args.save_dir or config.get("save_dir").format(dataset_name=config.get("dataset_name"))
-    args.lora_path = args.lora_path or config.get("lora_path").format(dataset_name=config.get("dataset_name"))
+    lora_cfg = config.get("lora_path")
+    if args.lora_path is None and lora_cfg is not None:
+        if isinstance(lora_cfg, (list, tuple)):
+            args.lora_path = [p.format(dataset_name=config.get("dataset_name")) for p in lora_cfg]
+        else:
+            args.lora_path = lora_cfg.format(dataset_name=config.get("dataset_name"))
 
     args.dataset_name = args.dataset_name or config.get("dataset_name", "Hemorrhage")
     args.dataset_path = args.dataset_path or config.get("eval_dataset_path") or "dataset/naccqa/NACC_conversationsQAs.json"
     args.img_size = args.img_size or config.get("img_size", 128)
-    
+
     # Logs
     args.logs_save_dir = args.logs_save_dir or config.get("logs_save_dir").format(dataset_name=config.get("dataset_name"))
     os.makedirs(args.logs_save_dir, exist_ok=True)
@@ -433,11 +262,21 @@ if __name__ == "__main__":
     os.makedirs(args.result_dir, exist_ok=True)
     # vLLM cache videos
     video_folder = args.video_folder or config.get("video_folder").format(dataset_name=config.get("dataset_name"))
-    video_folder = os.path.join(
-        video_folder, 
-        args.model_name.split("/")[-1] + f"_lora={args.use_lora}",
-        args.lora_path.split("/")[-1].replace("-", "_") if args.use_lora else "",
-    )
+    if args.use_lora:
+        if isinstance(args.lora_path, (list, tuple)):
+            lora_name = "+".join(str(p).split("/")[-1] for p in args.lora_path)
+        else:
+            lora_name = args.lora_path.split("/")[-1]
+        video_folder = os.path.join(
+            video_folder,
+            args.model_name.split("/")[-1] + f"_lora={args.use_lora}",
+            lora_name.replace("-", "_"),
+        )
+    else:
+        video_folder = os.path.join(
+            video_folder,
+            args.model_name.split("/")[-1] + f"_lora={args.use_lora}",
+        )
     video_folder = os.path.abspath(os.path.expanduser(video_folder))
     os.makedirs(video_folder, exist_ok=True)
     args.video_folder = video_folder
@@ -452,7 +291,7 @@ if __name__ == "__main__":
     print(f"Config: {config_path} \nModel: {args.model_name} \nDataset: {args.dataset_name} \nMax slices: {args.max_num_slices}")
     if args.use_lora:
         print(f"LoRA: {args.use_lora} \nLoRA path: {args.lora_path} \nVideo folder: {args.video_folder}")
-    
+
     num_gpus = torch.cuda.device_count()
     print(f"GPUs: {num_gpus}")
     if num_gpus > 0:
@@ -484,5 +323,9 @@ if __name__ == "__main__":
         gpu_memory_utilization=0.95,
     )
     dataset = RadiologyDataset(file_path=args.dataset_path)
+    # NOTE: Setting the ablation samples to all test data
+    args.ablation_samples = len(dataset)
+    print(f"Ablation samples: {args.ablation_samples} ({'disabled' if args.ablation_samples == 0 else 'enabled'})")
+    
     main(args, dataset, llm, video_folder)
     sys.stdout = sys.__stdout__

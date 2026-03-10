@@ -12,6 +12,7 @@ import json
 import os
 import re
 from typing import List, Tuple, Union
+from collections import Counter
 
 import nibabel as nib
 import numpy as np
@@ -330,7 +331,7 @@ class RadiologyDataset(Dataset):
         # Define all possible modalities once
         self.ALL_MODALITIES = [
             "T1", "T1CE", "T2", "FLAIR", "T2_STAR", "SWI", 
-            "DWI", "DTI", "DIFFUSION", "ADC",
+            "DWI", "DTI", "Diffusion", "ADC",
             # "BSSFP", "DCE_PITUITARY", "FIELDMAP",
             # "MRA", "MRV", "PD",
             # "REFORMAT", "UNKNOWN_DIAGNOSTIC"
@@ -343,6 +344,8 @@ class RadiologyDataset(Dataset):
                 self.all_data.extend(json.load(f))
 
         self.data = []
+        answer_counter = Counter()
+        self.sample_labels: List[Union[str, None]] = []
         skipped = set()
         for idx, record in enumerate(self.all_data):
             record_id = record["ID"]
@@ -356,11 +359,25 @@ class RadiologyDataset(Dataset):
             record["_orig_json_idx_"] = idx
             self.data.append(record)
 
+            # Collect labels without triggering expensive NIfTI loading.
+            qas = record.get("QAs", []) or []
+            first_ans = None
+            if qas:
+                first_ans = qas[0].get("Answer")
+                for qa in qas:
+                    ans = qa.get("Answer")
+                    if ans is not None:
+                        answer_counter[str(ans)] += 1
+            self.sample_labels.append(f"Answer: {first_ans}")
+
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
         if skipped:
             with open("skipped_records.json", "w") as f:
                 json.dump(list(skipped), f, ensure_ascii=False, indent=2)
             print(f"Skipped records have been written to skipped_records.json")
+
+        # Global answer distribution aggregated over all QAs for kept records.
+        self.global_answer_counts = dict(answer_counter)
 
     def __len__(self) -> int:
         return len(self.data)
