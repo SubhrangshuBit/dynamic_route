@@ -334,7 +334,7 @@ class RadiologyDataset(Dataset):
             "DWI", "DTI", "Diffusion", "ADC",
             # "BSSFP", "DCE_PITUITARY", "FIELDMAP",
             # "MRA", "MRV", "PD",
-            # "REFORMAT", "UNKNOWN_DIAGNOSTIC"
+            "REFORMAT", "UNKNOWN_DIAGNOSTIC"
         ]
         
         paths = [file_path] if isinstance(file_path, str) else list(file_path)

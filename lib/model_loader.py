@@ -233,7 +233,7 @@ def build_video_content(
             {
                 "type": "text",
                 "text": (
-                    # f"{context}\n"
+                    f"{context}\n"
                     f"MRI Study:\n"
                     f"- Imaging sequences: {modality_list_str}.\n"
                 ),
@@ -247,7 +247,7 @@ def build_video_content(
                 volume_slices = [f for sub in volume_slices for f in sub]
             if not volume_slices:
                 continue
-            content_chunks.append({"type": "text", "text": f"Volume {vol_idx + 1} ({modality_name}):\n"})
+            content_chunks.append({"type": "text", "text": f"\nVolume {vol_idx + 1} ({modality_name}):\n"})
             path = images_to_video(
                 images=volume_slices,
                 image_size=img_size,

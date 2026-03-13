@@ -1,0 +1,8 @@
+name: "NACCQA"
+labels: ["HIPPATR","MRFTLD","CVDIMAG1","CVDIMAG2","IMAGLAC","IMAGMACH","IMAGMICH","IMAGEWMH","INFNETW","INFWMH","STKIMAG"] #CVDIMAGX is mostly missing
+context:
+  - "NACCAGE"
+  - "SEX"
+  - "EDUC"
+  - "RACE"
+dataset_path: "/projectnb/vkolagrp/projects/neurovlm/data/investigator_mri_ftldlbd_nacc70_fnames_allvisits_MRIFINDINGS.csv"

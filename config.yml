@@ -6,7 +6,7 @@ use_lora : False
 lora_r : 64
 lora_alpha : 128
 lora_dropout : 0.05
-lora_path : "save_folder/checkpoints/TemporalAtrophy/lora_language/checkpoint-200"
+# lora_path : "save_folder/checkpoints/Hemorrhage/lora_language/checkpoint-200"
 lora_target_modules : ["q_proj", "v_proj", "k_proj", "o_proj"] # "visual.blocks.*.attn.qkv"
 
 # Encoders
@@ -19,7 +19,7 @@ train_vision_encoder : False
 # lora_merge_combination_type : "ties"
 
 # Dataset info
-dataset_name : "TemporalAtrophy"
+dataset_name : "FrontalAtrophy"
 dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_balanced_train.json"
 eval_dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_balanced_test.json"
 

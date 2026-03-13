@@ -1,25 +1,6 @@
-#!/bin/bash -l
-#-S /bin/bash
-# Set SCC project
-#$ -P vkolagrp
-
-# Request 4 CPUs
-#$ -pe omp 16
-
-#$ -m bea
-
-# Request 1 GPU 
-#$ -l gpus=1
-#$ -l gpu_type=H200
-#$ -l mem_per_core=8G
-
-#$ -l h_rt=72:00:00
-#$ -o logs/$JOB_NAME.$JOB_ID.out
-#$ -e logs/$JOB_NAME.$JOB_ID.err
-
 # Activate the environment
 module load miniconda
-conda activate neurolab
+conda activate /projectnb/vkolagrp/brucejia/.conda/envs/testing
 module load cuda
 
 # Environment variables
@@ -39,6 +20,11 @@ GPU_UUID=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=uuid --format=csv,n
 echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
-# Evaluate the model
-python3 eval/eval_naccqa.py
-# python3 eval/inference.py
+# Serve the model
+VLLM_RPC_TIMEOUT=100000 vllm serve Qwen/Qwen3-Next-80B-A3B-Instruct \
+    --distributed-executor-backend mp \
+    --tensor_parallel_size 4 \
+    --gpu-memory-utilization 0.90 \
+    --api-key token-abc123 \
+    --max-model-len 32768 \
+    --enforce-eager

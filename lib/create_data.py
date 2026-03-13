@@ -41,6 +41,7 @@ def summarize_per_id(records: List[Dict]) -> pd.DataFrame:
         source_variable_counts = Counter()
         qtype_counts = Counter()
         answer_counts = Counter()
+        option_counts = Counter()
         modality_counts = Counter()
 
         for qa in qas:
@@ -52,9 +53,15 @@ def summarize_per_id(records: List[Dict]) -> pd.DataFrame:
             if qtype_id is not None:
                 qtype_counts[int(qtype_id)] += 1
             
-            ans = qa.get("Answer")
-            if ans is not None:
-                answer_counts[str(ans)] += 1
+            option = qa.get("Answer")
+            if option is not None:
+                option_counts[str(option)] += 1
+            
+            answer = qa.get("Answer Text")
+            if answer is not None:
+                if answer in ["Unknown, no relevant imaging data available", "Subject did not have a previous symptomatic stroke"]:
+                    answer = "UNKNOWN"
+                answer_counts[str(answer)] += 1
         
         # Count modalities
         for modality in rec.get("modality_map", {}).values():
@@ -67,6 +74,7 @@ def summarize_per_id(records: List[Dict]) -> pd.DataFrame:
                 "qtype_counts": dict(qtype_counts),
                 "source_variable_counts": dict(source_variable_counts),
                 "answer_counts": dict(answer_counts),
+                "option_counts": dict(option_counts),
                 "modality_counts": dict(modality_counts),
             }
         )
@@ -175,11 +183,11 @@ def main():
     )
     parser.add_argument(
         "--input", type=str,
-        default="/projectnb/vkolagrp/sbit/dynamic_route/dataset/naccqa/NACC_conversationsQAs_exploded_balanced.json",
+        default="dataset/naccqa/NACC_conversationsQAs_exploded.json",
     )
     parser.add_argument(
         "--output_dir", type=str,
-        default="/projectnb/vkolagrp/sbit/dynamic_route/dataset/naccqa",
+        default="dataset/naccqa",
     )
     parser.add_argument("--test_frac", type=float, default=0.2)
     parser.add_argument("--seed",      type=int,   default=42)

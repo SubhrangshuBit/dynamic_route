@@ -5,6 +5,7 @@ archive/
 scratch/
 .cursor/
 __pycache__/
+logs/
 save_folder/
 vllm_cache/
 

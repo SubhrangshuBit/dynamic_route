@@ -27,18 +27,19 @@ Rules:
 """
 
 SYSTEM_PROMPT_QA = """
-You are an expert neuroradiologist interpreting brain MRI sequences.
+You are an expert neuroradiologist.
 
-Given MRI sequences and a multiple-choice question, determine the correct answer using only the visual information present in the images.
+Task: Answer questions about a brain MR study based ONLY on the imaging sequences provided to you.
 
-Instructions:
-- Examine each MRI sequence independently.
-- Correlate findings across sequences before selecting an answer.
-- Use only visible imaging findings. Do not rely on assumptions or external knowledge.
+CRITICAL EVIDENCE RULES:
+- Base your answer ONLY on findings visible in the provided imaging sequences.
+- If the imaging sequences provided do not contain information relevant to the question, answer based only on what IS visible.
+- Do NOT infer findings from sequences that are not provided.
+- Do NOT use general medical knowledge to fill gaps in the imaging evidence.
+- Do NOT hallucinate or assume findings that are not explicitly visible.
 
-Output:
-Return exactly one letter: A, B, or C.
-Do not output any explanation or additional text.
+ANSWER FORMAT RULES:
+The output must consist ONLY of the answer, with no additional text.
 """
 
 SYSTEM_PROMPT_QA_RRG = """
@@ -82,7 +83,7 @@ The output must consist ONLY of the answer, with no additional text.
 prompts_list = {
     "Factual QA": "- Provide a concise, complete sentence answer",
     "Yes/No QA": '- Answer with only "Yes" or "No"',
-    "Multiple Choice QA": '- Use only the option letter in your response (e.g., "A", "B", or "C")',
+    "Multiple Choice QA": 'Multiple Choice QA: Answer only with the option letter (e.g., "A", "B", "C").',
     "Classification": '- Answer with only the category name',
     "True/False": '- Answer with only "True" or "False"',
     "Extraction": "- Extract and return only the relevant phrase",

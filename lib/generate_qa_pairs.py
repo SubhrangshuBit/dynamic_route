@@ -194,7 +194,7 @@ def _create_mcq_template(question: str, finding_name: str, value: str) -> Dict[s
     # Generate options based on the finding name
     yes_option = f"Yes"
     no_option = f"No"
-    not_available_option = f"Unknown, no relevant imaging data available"
+    not_available_option = f"Unknown"
     
     # Special case for stroke - include 4 options with special C option
     if finding_name == "stroke":
@@ -427,25 +427,25 @@ def generate_qa_dataset(df: pd.DataFrame, imagev_cols: List[str],
 def main():
     """Main function to generate QA pairs from NACC data."""
     # Load configuration
-    nacc_config = yaml.load(open("configs/dataset/nacc.yaml"), Loader=yaml.SafeLoader)
-    demographics_cols = nacc_config["cfg"]["context"]
-    imagev_cols = nacc_config["cfg"]["labels"]
+    nacc_config = yaml.load(open("configs/nacc.yaml"), Loader=yaml.SafeLoader)
+    demographics_cols = nacc_config["context"]
+    imagev_cols = nacc_config["labels"]
     
     # Load data
-    df = pd.read_csv(nacc_config["cfg"]["train_path"], low_memory=False, 
+    df = pd.read_csv(nacc_config["dataset_path"], low_memory=False, 
                     usecols=["NACCID", "findings", "filenames"] + demographics_cols + imagev_cols)
     
     print(f"Loaded {len(df)} rows from NACC dataset")
     print(f"Imaging evidence columns: {imagev_cols}")
     
     # Generate MCQ pairs
-    q_index = 4
+    q_index = 0
     qa_df = generate_qa_dataset(df, imagev_cols, max_pairs_per_variable=1, question_index=q_index)
     
     print(f"Generated {len(qa_df)} MCQ pairs")
     
     # Save results
-    output_path = f"dataset/nacc/nacc_mcq_pairs_{q_index}.csv"
+    output_path = f"dataset/naccqa/nacc_mcq_pairs_{q_index}.csv"
     qa_df.to_csv(output_path, index=False)
     print(f"Saved MCQ pairs to {output_path}")
     

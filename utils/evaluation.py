@@ -77,7 +77,7 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
                     volume_slices = [frame for volume in volume_slices for frame in volume]
                 if not volume_slices:
                     continue
-                content.append({"type": "text", "text": f"Volume {vol_idx + 1} ({modality_name}):\n"})
+                content.append({"type": "text", "text": f"\nVolume {vol_idx + 1} ({modality_name}):\n"})
 
                 cache_key = f"{sample['id']}_{modality_name}_{vol_idx}"
                 video_file = video_cache.get(cache_key)

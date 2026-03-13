@@ -64,7 +64,7 @@ def main(args, dataset, llm, video_folder):
     ground_truths = []
     all_results = []
     all_ablation_records = []
-    batch_size = 128
+    batch_size = 32
     num_samples = len(dataset)
     all_batch_video_dirs = set()
     ablation_samples_remaining = args.ablation_samples
@@ -144,8 +144,9 @@ def main(args, dataset, llm, video_folder):
         print(f"BATCH F1-score:  {batch_metrics['f1']:.4f}")
         print("-" * 100 + "\n")
 
-        path = save_batch_results(results, save_dir, start_idx, end_idx)
-        print(f"Saved batch output: {path}")
+        # path = save_batch_results(results, save_dir, start_idx, end_idx)
+        # print(f"Saved batch output: {path}")
+        print(f"[DONE] batch: results_{start_idx}_{end_idx}")
 
         # ------------------------------------------------------------------
         # Collect ablation samples to run AFTER full-video evaluation
@@ -205,7 +206,7 @@ def _get_model_limits(model_name):
     if "medgemma" in model_name:
         return 131072, 8192
     if "Qwen" in model_name:
-        return 262144, 8192
+        return 32768, 1024 # 262144, 8192
     return 32768, 1024
 
 
@@ -252,6 +253,7 @@ if __name__ == "__main__":
 
     args.dataset_name = args.dataset_name or config.get("dataset_name", "Hemorrhage")
     args.dataset_path = args.dataset_path or config.get("eval_dataset_path") or "dataset/naccqa/NACC_conversationsQAs.json"
+    args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
     args.img_size = args.img_size or config.get("img_size", 128)
 
     # Logs
@@ -320,11 +322,11 @@ if __name__ == "__main__":
         allowed_local_media_path=video_folder,
         mm_processor_kwargs={"min_pixels": 28 * 28, "max_pixels": 128000 * 28 * 28, "fps": 1},
         mm_processor_cache_gb=128,
-        gpu_memory_utilization=0.95,
+        gpu_memory_utilization=0.90,
     )
     dataset = RadiologyDataset(file_path=args.dataset_path)
-    # NOTE: Setting the ablation samples to all test data
-    args.ablation_samples = len(dataset)
+    # NOTE: Setting the ablation samples to 50% of the test data
+    args.ablation_samples = len(dataset) // 2 # 50% of the test data
     print(f"Ablation samples: {args.ablation_samples} ({'disabled' if args.ablation_samples == 0 else 'enabled'})")
     
     main(args, dataset, llm, video_folder)
