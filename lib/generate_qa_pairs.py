@@ -194,23 +194,23 @@ def _create_mcq_template(question: str, finding_name: str, value: str) -> Dict[s
     # Generate options based on the finding name
     yes_option = f"Yes"
     no_option = f"No"
-    not_available_option = f"Unknown"
+    # not_available_option = f"Unknown"
     
     # Special case for stroke - include 4 options with special C option
     if finding_name == "stroke":
-        not_applicable_option = "No previous symptomatic stroke"
+        # not_applicable_option = "No previous symptomatic stroke"
         options = {
             'A': yes_option,
             'B': no_option,
-            'C': not_applicable_option,
-            'D': not_available_option
+            # 'C': not_applicable_option,
+            # 'D': not_available_option
         }
     else:
         # For other variables, use 3 options
         options = {
             'A': yes_option,
             'B': no_option,
-            'C': not_available_option
+            # 'C': not_available_option
         }
     
     # Determine correct answer and explanation based on value
@@ -220,23 +220,27 @@ def _create_mcq_template(question: str, finding_name: str, value: str) -> Dict[s
     elif value == '1':
         correct_answer = 'A'
         explanation = f"Yes"
-    elif value == '8':
-        # For STKIMAG, 8 maps to C (No previous symptomatic stroke)
-        if finding_name == "stroke":
-            correct_answer = 'C'
-            explanation = not_applicable_option
-        else:
-            # This should not happen since we exclude '8' for non-STKIMAG variables
-            raise ValueError(f"Value '8' not allowed for {finding_name}")
-    elif value == '9':
-        # For STKIMAG, 9 maps to D (Unknown, no relevant imaging data available)
-        if finding_name == "stroke":
-            correct_answer = 'D'
-            explanation = not_available_option
-        else:
-            # For other variables, 9 maps to C (Unknown, no relevant imaging data available)
-            correct_answer = 'C'
-            explanation = not_available_option
+    # ------------------------------------------------------------
+    # Update: We removed the 8 and 9 values which are Unknown/not assessed
+    # ------------------------------------------------------------
+    # elif value == '8':
+    #     # For STKIMAG, 8 maps to C (No previous symptomatic stroke)
+    #     if finding_name == "stroke":
+    #         correct_answer = 'C'
+    #         explanation = not_applicable_option
+    #     else:
+    #         # This should not happen since we exclude '8' for non-STKIMAG variables
+    #         raise ValueError(f"Value '8' not allowed for {finding_name}")
+    # elif value == '9':
+    #     # For STKIMAG, 9 maps to D (Unknown, no relevant imaging data available)
+    #     if finding_name == "stroke":
+    #         correct_answer = 'D'
+    #         explanation = not_available_option
+    #     else:
+    #         # For other variables, 9 maps to C (Unknown, no relevant imaging data available)
+    #         correct_answer = 'C'
+    #         explanation = not_available_option
+    # ------------------------------------------------------------
     else:
         raise ValueError(f"Unsupported value: {value}")
     
@@ -304,25 +308,12 @@ def generate_mcq_templates(question_index: int = 0) -> Dict[str, Dict[str, Dict[
     templates = {}
     for var, config in variable_configs.items():
         templates[var] = {}
-        # Special case for STKIMAG - include value '8' but exclude '-4'
-        if var == 'STKIMAG':
-            for value in ['0', '1', '8', '9']:
-                templates[var][value] = _create_mcq_template(
-                    config['question'], 
-                    config['finding_name'], 
-                    value
-                )
-        else:
-            # For other variables, exclude '-4' and '8', only include '0', '1', '9'
-            for value in ['0', '1', '9']:
-                if value in nacc_value_mappings.get(var, {}).keys():
-                    templates[var][value] = _create_mcq_template(
-                        config['question'], 
-                        config['finding_name'], 
-                        value
-                    )
-                else:
-                    continue
+        for value in ['0', '1']:
+            templates[var][value] = _create_mcq_template(
+                config['question'], 
+                config['finding_name'], 
+                value
+            )
     
     return templates
 

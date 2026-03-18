@@ -34,13 +34,13 @@ PROMPTS = [
             "role": "user",
             "content": [
                 {"type": "text", "text": (
-                    "We have a 75-year-old male with cognitive decline.\n\n"
-                    "Question: Which of these sequences shows the best contrast for detecting temporal atrophy?\n"
-                    "(A) T1\n"
-                    "(B) FLAIR\n"
-                    "(C) DWI\n"
+                    # "We have a 75-year-old male with cognitive decline.\n\n"
+                    "Question: What type of MRI scan is this?\n"
+                    "(A) Brain\n"
+                    "(B) Spine\n"
+                    "(C) Abdomen"
                 )},
-                # {"type": "video_url", "video_url": {"url": "file:///path/to/mri_video.mp4"}},
+                {"type": "video_url", "video_url": {"url": "file:///projectnb/vkolagrp/sbit/dynamic_route/vllm_cache/Infer/sample0_vol0.mp4"}},
             ],
         },
     ],
@@ -163,7 +163,8 @@ def main():
     max_model_len, max_tokens = _get_model_limits(model_name)
     num_gpus = max(1, torch.cuda.device_count())
 
-    video_folder = config.get("video_folder", "./vllm_cache").format(dataset_name=config.get("dataset_name", "Hemorrhage"))
+    # video_folder = config.get("video_folder", "./vllm_cache").format(dataset_name=config.get("dataset_name", "Hemorrhage"))
+    video_folder = "./vllm_cache/Infer"
     video_folder = os.path.abspath(os.path.expanduser(video_folder))
     os.makedirs(video_folder, exist_ok=True)
 

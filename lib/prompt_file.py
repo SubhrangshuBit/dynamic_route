@@ -83,7 +83,7 @@ The output must consist ONLY of the answer, with no additional text.
 prompts_list = {
     "Factual QA": "- Provide a concise, complete sentence answer",
     "Yes/No QA": '- Answer with only "Yes" or "No"',
-    "Multiple Choice QA": 'Multiple Choice QA: Answer only with the option letter (e.g., "A", "B", "C").',
+    "Multiple Choice QA": '- Answer only with the option letter (e.g., "A", "B", "C").',
     "Classification": '- Answer with only the category name',
     "True/False": '- Answer with only "True" or "False"',
     "Extraction": "- Extract and return only the relevant phrase",

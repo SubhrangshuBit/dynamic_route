@@ -43,15 +43,22 @@ question_types = {
                 "original_question": "Are there microhemorrhages visible on MR imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "What is the hemorrhagic status on MR imaging?",
+                "question": "What is the microhemorrhagic status on MR imaging?",
                 "answer": "No microhemorrhages are visible."
             },
             {
-                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
+                "original_question": "Is there evidence of multiple infarcts on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "What are the white matter findings on the imaging?",
-                "answer": "There is extensive white matter hyperintensity."
+                "question": "What is the infarct status on MR imaging?",
+                "answer": "There is evidence of multiple infarcts."
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "What are the findings regarding frontal or anterior temporal lobe volume on structural imaging?",
+                "answer": "There is no evidence of frontal or anterior temporal atrophy."
             }
         ]
     },
@@ -59,25 +66,32 @@ question_types = {
         "name": "Yes/No QA",
         "examples": [
             {
-                "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
+                "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Does MR imaging demonstrate hippocampal atrophy?",
+                "question": "Are lacunar infarcts identified on MR imaging?",
                 "answer": "Yes"
             },
             {
-                "original_question": "Are there microhemorrhages visible on MR imaging?",
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "Are microhemorrhages identified on MR imaging?",
+                "question": "Does the imaging show extensive white matter hyperintensity?",
                 "answer": "No"
             },
             {
-                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_question": "Is there evidence of a single strategic infarct on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Is frontal or anterior temporal atrophy present on structural imaging?",
+                "question": "Does MR imaging reveal a single strategic infarct?",
                 "answer": "Yes"
+            },
+            {
+                "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Is hippocampal atrophy present on MR imaging?",
+                "answer": "No"
             }
         ]
     },
@@ -88,22 +102,29 @@ question_types = {
                 "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "What is the status of hippocampal volume on MR imaging? (A) Normal hippocampal volume (B) Hippocampal atrophy (C) Hippocampal hypertrophy",
-                "answer": "B"
+                "question": "What is the status of hippocampal volume on MR imaging? (A) Hippocampal atrophy is present (B) Normal hippocampal volume (C) Hippocampal hypertrophy",
+                "answer": "A"
             },
             {
                 "original_question": "Are there microhemorrhages visible on MR imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "Which finding best describes the hemorrhagic status on MR imaging? (A) Microhemorrhages present (B) Macrohemorrhages present (C) No hemorrhages detected (D) Subarachnoid hemorrhage",
-                "answer": "C"
+                "question": "Which finding best describes the microhemorrhagic status on MR imaging? (A) Multiple microhemorrhages are present (B) No microhemorrhages are detected (C) Hemorrhagic transformation is seen",
+                "answer": "B"
             },
             {
                 "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "What type of ischemic finding is observed on MR imaging? (A) No ischemic changes (B) Lacunar infarcts (C) Large territorial infarction (D) Watershed infarction",
-                "answer": "B"
+                "question": "What type of ischemic finding is observed on MR imaging? (A) No ischemic changes (B) Large territorial infarction (C) Lacunar infarcts (D) Watershed infarction",
+                "answer": "C"
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "How should frontal and anterior temporal lobe volume be described on structural imaging? (A) Significant bilateral atrophy (B) Moderate unilateral atrophy (C) Mild volume loss (D) No frontal or anterior temporal atrophy",
+                "answer": "D"
             }
         ]
     },
@@ -118,18 +139,25 @@ question_types = {
                 "answer": "Atrophic"
             },
             {
-                "original_question": "Are there microhemorrhages visible on MR imaging?",
+                "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "Should the brain parenchyma be classified as having microhemorrhages or no microhemorrhages on MR imaging?",
-                "answer": "No microhemorrhages"
+                "question": "Should the brain parenchyma be classified as having lacunar infarcts or no lacunar infarcts on MR imaging?",
+                "answer": "No lacunar infarcts"
             },
             {
-                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_question": "Is there evidence of a single strategic infarct on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Should frontal and anterior temporal lobe volume be classified as normal or atrophic?",
-                "answer": "Atrophic"
+                "question": "Should the imaging findings be classified as showing a strategic infarct or no strategic infarct?",
+                "answer": "Strategic infarct"
+            },
+            {
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Should white matter hyperintensity be classified as extensive or not extensive on the imaging?",
+                "answer": "Not extensive"
             }
         ]
     },
@@ -137,24 +165,31 @@ question_types = {
         "name": "True/False",
         "examples": [
             {
-                "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
-                "original_answer": "A",
-                "original_answer_text": "Yes",
-                "question": "True or False: There is evidence of hippocampal atrophy on MR imaging.",
-                "answer": "True"
-            },
-            {
-                "original_question": "Are there microhemorrhages visible on MR imaging?",
-                "original_answer": "B",
-                "original_answer_text": "No",
-                "question": "Microhemorrhages are visible on MR imaging. Is this finding True or False?",
-                "answer": "False"
-            },
-            {
                 "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Is the following statement true or false? Lacunar infarcts are visible on MR imaging.",
+                "question": "True or False: Lacunar infarcts are visible on MR imaging.",
+                "answer": "True"
+            },
+            {
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "True or False: There is extensive white matter hyperintensity on the imaging.",
+                "answer": "False"
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Is the following statement true or false? Frontal or anterior temporal atrophy is present on structural imaging.",
+                "answer": "False"
+            },
+            {
+                "original_question": "Is there evidence of multiple infarcts on MR imaging?",
+                "original_answer": "A",
+                "original_answer_text": "Yes",
+                "question": "Is the following statement true or false? Multiple infarcts are evident on MR imaging.",
                 "answer": "True"
             }
         ]
@@ -177,11 +212,18 @@ question_types = {
                 "answer": "Lacunar infarcts."
             },
             {
-                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
-                "original_answer": "A",
-                "original_answer_text": "Yes",
-                "question": "Which white matter finding is described on the imaging?",
-                "answer": "Extensive white matter hyperintensity."
+                "original_question": "Are there microhemorrhages visible on MR imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "What is the microhemorrhagic finding on MR imaging?",
+                "answer": "No microhemorrhages are identified."
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "What is the status of frontal or anterior temporal lobe volume on structural imaging?",
+                "answer": "No frontal or anterior temporal atrophy."
             }
         ]
     },
@@ -203,10 +245,17 @@ question_types = {
                 "answer": "No"
             },
             {
-                "original_question": "Are there lacunar infarcts visible on MR imaging?",
+                "original_question": "Is there evidence of a single strategic infarct on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "No lacunar infarcts are visible on MR imaging. Is that true?",
+                "question": "No single strategic infarct is seen on MR imaging. Is this accurate?",
+                "answer": "No"
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Frontal or anterior temporal atrophy is present on structural imaging. Is that correct?",
                 "answer": "No"
             }
         ]
@@ -229,10 +278,17 @@ question_types = {
                 "answer": "Microhemorrhages"
             },
             {
-                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_question": "Is there evidence of multiple infarcts on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": 'Complete the statement: "There is structural imaging evidence of frontal or anterior temporal ___."',
+                "question": 'Complete the blank: "There is evidence of multiple ___ on MR imaging."',
+                "answer": "Infarcts"
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": 'Fill in: "There is no evidence of frontal or anterior temporal ___ on structural imaging."',
                 "answer": "Atrophy"
             }
         ]
@@ -248,18 +304,25 @@ question_types = {
                 "answer": "Atrophy"
             },
             {
-                "original_question": "Are there microhemorrhages visible on MR imaging?",
+                "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "No [MASK] are visible on MR imaging.",
-                "answer": "Microhemorrhages"
+                "question": "No lacunar [MASK] are visible on MR imaging.",
+                "answer": "Infarcts"
             },
             {
-                "original_question": "Are there lacunar infarcts visible on MR imaging?",
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Lacunar [MASK] are visible on MR imaging.",
-                "answer": "Infarcts"
+                "question": "There is extensive white matter [MASK] on the imaging.",
+                "answer": "Hyperintensity"
+            },
+            {
+                "original_question": "Is there evidence of a single strategic infarct on MR imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "No single strategic [MASK] is seen on MR imaging.",
+                "answer": "Infarct"
             }
         ]
     },
@@ -281,10 +344,17 @@ question_types = {
                 "answer": "Microhemorrhages"
             },
             {
-                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
+                "original_question": "Are there lacunar infarcts visible on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Complete: \"There is ____ ____ ____ on the imaging.\"",
+                "question": "Complete: \"____ ____ are visible on MR imaging.\"",
+                "answer": "Lacunar infarcts"
+            },
+            {
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Complete the statement: \"There is no ____ ____ ____ on the imaging.\"",
                 "answer": "Extensive white matter hyperintensity"
             }
         ]
@@ -307,11 +377,18 @@ question_types = {
                 "answer": "B"
             },
             {
-                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_question": "Is there evidence of multiple infarcts on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Which is correct? (A) Frontal or anterior temporal atrophy is present on structural imaging. (B) No frontal or anterior temporal atrophy is present on structural imaging.",
+                "question": "Which is correct? (A) Multiple infarcts are evident on MR imaging. (B) No multiple infarcts are present on MR imaging.",
                 "answer": "A"
+            },
+            {
+                "original_question": "Is there structural imaging evidence of frontal or anterior temporal atrophy?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Which statement is consistent with the imaging? (A) Frontal or anterior temporal atrophy is present on structural imaging. (B) No frontal or anterior temporal atrophy is present on structural imaging.",
+                "answer": "B"
             }
         ]
     },
@@ -326,28 +403,36 @@ question_types = {
                 "answer": "A"
             },
             {
-                "original_question": "Are there microhemorrhages visible on MR imaging?",
+                "original_question": "Is there extensive white matter hyperintensity on the imaging?",
                 "original_answer": "B",
                 "original_answer_text": "No",
-                "question": "Select the statement that correctly describes the MR imaging findings: (A) Microhemorrhages are present. (B) No microhemorrhages are identified.",
+                "question": "Select the statement that correctly describes the imaging findings: (A) There is extensive white matter hyperintensity. (B) There is no extensive white matter hyperintensity.",
                 "answer": "B"
             },
             {
-                "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
+                "original_question": "Is there evidence of a single strategic infarct on MR imaging?",
                 "original_answer": "A",
                 "original_answer_text": "Yes",
-                "question": "Which choice best matches the reported imaging findings? (A) There is evidence of hippocampal atrophy on MR imaging. (B) No hippocampal atrophy is seen on MR imaging.",
+                "question": "Which choice best matches the reported imaging findings? (A) A single strategic infarct is present on MR imaging. (B) No single strategic infarct is present on MR imaging.",
                 "answer": "A"
+            },
+            {
+                "original_question": "Is there evidence of hippocampal atrophy on MR imaging?",
+                "original_answer": "B",
+                "original_answer_text": "No",
+                "question": "Which statement accurately describes the hippocampal findings on MR imaging? (A) Hippocampal atrophy is present. (B) No hippocampal atrophy is observed.",
+                "answer": "B"
             }
         ]
     }
 }
 
-# Closed-form classification only — aligned with MCQ evaluation objective
-ACTIVE_QUESTION_TYPE_IDS = [3, 4, 5, 7, 11, 12]
+ACTIVE_QUESTION_TYPE_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
+# Closed-form classification only — aligned with MCQ evaluation objective
 # Dropped: 1 (Factual), 2(Yes/No) already done, 6 (Extraction), 8 (Fill-in-Blank), 9 (Cloze), 10 (Sentence Completion)
 # Reason: open-ended generation tasks, no discrete answer, reinforce language priors
+# ACTIVE_QUESTION_TYPE_IDS = [3, 4, 5, 7, 11, 12]
 question_type_ids = ACTIVE_QUESTION_TYPE_IDS
 
 

@@ -425,11 +425,8 @@ class RadiologyDataset(Dataset):
             clinical_context = smart_case_report(clinical_context)
         clinical_context = clinical_context.strip()
 
-        # MRI modalities     
-        grounded_modalities = set(qa_pair.get("grounded", []))
-
         # ======================================================
-        # 1. FULL MODALITY IMAGES (load once)
+        # FULL MODALITY IMAGES (load once)
         # ======================================================
         full_modality_images = {}
         for modality in self.ALL_MODALITIES:
@@ -438,27 +435,17 @@ class RadiologyDataset(Dataset):
                 if imgs:
                     full_modality_images[modality.replace("_", " ")] = imgs
 
-        # ======================================================
-        # 2. GROUNDED MODALITY IMAGES (subset of full)
-        # ======================================================
-        grounded_modality_images = {}
-        for modality in grounded_modalities:
-            key = modality.replace("_", " ")
-            if key in full_modality_images:
-                grounded_modality_images[key] = full_modality_images[key]
 
         # ======================================================
         # Debug: print modality keys for each branch
         # ======================================================
         # print(f"\n[{patient_id}] Modality Keys:")
         # print(f"  Full:        {sorted(full_modality_images.keys())}")
-        # print(f"  Grounded:    {sorted(grounded_modality_images.keys())}")
 
         return {
             "id": patient_id,
             "context": context,
             "full_modality_images": full_modality_images,
-            "grounded_modality_images": grounded_modality_images,
             "clinical_context": clinical_context,
             "qa": qa_pair,
         }

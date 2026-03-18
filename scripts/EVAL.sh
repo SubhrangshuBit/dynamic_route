@@ -46,5 +46,5 @@ echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
 # Evaluate the model
-python3 eval/eval_naccqa.py
-# python3 eval/inference.py
+# python3 eval/eval_naccqa.py
+python3 eval/inference.py

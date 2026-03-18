@@ -5,14 +5,17 @@ import os
 import json
 import shutil
 import warnings
+from collections import defaultdict
 
+import numpy as np
 import torch
 from peft import PeftModel
 from transformers import AutoModelForImageTextToText, AutoProcessor
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 
 from lib.prompt_file import SYSTEM_PROMPT_QA, prompts_list
-from utils.utils import extract_answer, images_to_video, pretty_print_qa, select_slices
+from utils.utils import extract_answer, extract_answer_by_type, images_to_video, pretty_print_qa, select_slices
+from utils.eval_utils import qa_family, norm_by_family, classification_metrics_per_option
 
 
 # =============================================================================
@@ -44,7 +47,8 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
 
     for sample_id, sample in enumerate(batch):
         global_idx = start_idx + sample_id
-        system_prompt = SYSTEM_PROMPT_QA + "\n\n" + prompts_list["Multiple Choice QA"]
+        question_type = sample["qa"]["Question Type"]
+        system_prompt = SYSTEM_PROMPT_QA + "\n\n" + prompts_list[question_type]
         conversation = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": []},
@@ -58,7 +62,7 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
                 "text": (
                     f"{sample['clinical_context'].strip()}\n"
                     f"MRI Study:\n"
-                    f"- Imaging sequences: {modalities_str}.\n"
+                    f"Imaging sequences: {modalities_str}.\n"
                 ),
             },
         ]
@@ -139,41 +143,41 @@ def strip_videos_from_prompts(prompts):
     return text_only_prompts
 
 
-def print_prompt_inspection(prompts, max_preview=1):
-    """
-    Print structure and a short preview of the first few prompts (for debugging).
+# def print_prompt_inspection(prompts, max_preview=1):
+#     """
+#     Print structure and a short preview of the first few prompts (for debugging).
 
-    Args:
-        prompts: List of chat prompts (list of {role, content}).
-        max_preview: Number of prompts to inspect in detail.
-    """
-    print("\n" + "=" * 80)
-    print("PROMPT INSPECTION")
-    print("=" * 80)
-    for idx, prompt in enumerate(prompts[:max_preview]):
-        print(f"\n--- Prompt {idx} ---")
-        print(f"Type: {type(prompt)}")
-        print(f"Structure: {json.dumps(prompt, indent=2, default=str)}")
-        for msg in prompt:
-            content = msg.get("content", None)
-            if isinstance(content, str):
-                print("Content is STRING (1 item)")
-                continue
-            if not isinstance(content, list):
-                print(f"Unknown content type: {type(content)}")
-                continue
-            print(f"Number of content items: {len(content)}")
-            for i, item in enumerate(content):
-                if not isinstance(item, dict):
-                    continue
-                ctype = item.get("type", "unknown")
-                if ctype == "text":
-                    text = item.get("text", "")
-                    print(f"  [{i}] text: {text.replace(chr(10), ' ')[:80]}...")
-                elif ctype == "video_url":
-                    url = (item.get("video_url") or {}).get("url", "")
-                    print(f"  [{i}] video_url: {url}")
-    print("=" * 80 + "\n")
+#     Args:
+#         prompts: List of chat prompts (list of {role, content}).
+#         max_preview: Number of prompts to inspect in detail.
+#     """
+#     print("\n" + "=" * 80)
+#     print("PROMPT INSPECTION")
+#     print("=" * 80)
+#     for idx, prompt in enumerate(prompts[:max_preview]):
+#         print(f"\n--- Prompt {idx} ---")
+#         print(f"Type: {type(prompt)}")
+#         print(f"Structure: {json.dumps(prompt, indent=2, default=str)}")
+#         for msg in prompt:
+#             content = msg.get("content", None)
+#             if isinstance(content, str):
+#                 print("Content is STRING (1 item)")
+#                 continue
+#             if not isinstance(content, list):
+#                 print(f"Unknown content type: {type(content)}")
+#                 continue
+#             print(f"Number of content items: {len(content)}")
+#             for i, item in enumerate(content):
+#                 if not isinstance(item, dict):
+#                     continue
+#                 ctype = item.get("type", "unknown")
+#                 if ctype == "text":
+#                     text = item.get("text", "")
+#                     print(f"  [{i}] text: {text.replace(chr(10), ' ')[:80]}...")
+#                 elif ctype == "video_url":
+#                     url = (item.get("video_url") or {}).get("url", "")
+#                     print(f"  [{i}] video_url: {url}")
+#     print("=" * 80 + "\n")
 
 
 # =============================================================================
@@ -226,7 +230,11 @@ def run_video_ablation(llm, prompts, batch, sampling_params, preds_with_video, s
 
     for sample, pred_with, text_output in zip(batch, preds_with_video, text_only_outputs):
         ground_truth    = sample["qa"]["Answer"]
-        pred_without    = extract_answer(completion=text_output.outputs[0].text, option_range="a-cA-C") or "unknown"
+        pred_without    = extract_answer_by_type(
+            completion=text_output.outputs[0].text,
+            question_type_id=sample["qa"].get("Question Type ID"),
+            question_type=sample["qa"].get("Question Type"),
+        ) or "unknown"
         prediction_changed    = pred_with != pred_without
         correct_with_video    = pred_with    == ground_truth
         correct_without_video = pred_without == ground_truth
@@ -418,6 +426,110 @@ def compute_metrics(ground_truths, predictions):
         "recall": recall_score(ground_truths, predictions, average="macro", zero_division=0),
         "f1": f1_score(ground_truths, predictions, average="macro", zero_division=0),
     }
+
+
+def compute_qa_metrics(ground_truths, predictions, question_type_ids=None,
+                       question_types=None):
+    """
+    Question-type-aware evaluation: normalise predictions and references by
+    their evaluation family, compute accuracy + per-option P/R/F1, and
+    optionally break down by question type and family.
+
+    Args:
+        ground_truths: List of gold answers (raw strings).
+        predictions:   List of predicted answers (raw strings, same length).
+        question_type_ids: Optional list of int type IDs (one per sample).
+        question_types:    Optional list of string type names (one per sample).
+
+    Returns:
+        (overall_dict, summary_dict)
+        overall_dict  : {"accuracy", "macro_precision", "macro_recall", "macro_f1"}
+        summary_dict  : detailed breakdown with per-type and per-family stats.
+    """
+    N = len(predictions)
+    if len(ground_truths) != N:
+        raise ValueError(
+            f"predictions/ground_truths length mismatch: {N} vs {len(ground_truths)}"
+        )
+
+    # Resolve families
+    if question_type_ids is not None:
+        families = [qa_family(qtid) for qtid in question_type_ids]
+    elif question_types is not None:
+        families = [qa_family(qt) for qt in question_types]
+    else:
+        families = ["letter_choice"] * N
+
+    # Normalise answers by family
+    pred_norms, ref_norms, correct = [], [], []
+    for p, gt, fam in zip(predictions, ground_truths, families):
+        pn = norm_by_family(p, fam)
+        rn = norm_by_family(gt, fam)
+        pred_norms.append(pn)
+        ref_norms.append(rn)
+        correct.append(float(pn == rn))
+
+    accuracy = float(np.mean(correct)) if N else 0.0
+    option_wise, macro_overall = classification_metrics_per_option(
+        pred_norms, ref_norms,
+    )
+
+    overall = {
+        "accuracy":        accuracy,
+        "macro_precision": macro_overall["macro_precision"],
+        "macro_recall":    macro_overall["macro_recall"],
+        "macro_f1":        macro_overall["macro_f1"],
+    }
+
+    # ── Per-question-type breakdown ───────────────────────────────────────
+    per_type = {}
+    qtypes_list = question_type_ids or question_types
+    if qtypes_list is not None:
+        type_groups = defaultdict(list)
+        for i, qt in enumerate(qtypes_list):
+            type_groups[qt].append(i)
+
+        for qt, indices in sorted(type_groups.items(), key=lambda x: str(x[0])):
+            qt_preds = [pred_norms[i] for i in indices]
+            qt_refs  = [ref_norms[i]  for i in indices]
+            qt_corr  = [correct[i]    for i in indices]
+            qt_acc   = float(np.mean(qt_corr)) if qt_corr else 0.0
+            qt_option, qt_macro = classification_metrics_per_option(qt_preds, qt_refs)
+            per_type[qt] = {
+                "n_samples":       len(indices),
+                "accuracy":        qt_acc,
+                "macro_precision": qt_macro["macro_precision"],
+                "macro_recall":    qt_macro["macro_recall"],
+                "macro_f1":        qt_macro["macro_f1"],
+                "option_wise":     qt_option,
+            }
+
+    # ── Per-family breakdown ──────────────────────────────────────────────
+    per_family = {}
+    fam_groups = defaultdict(list)
+    for i, fam in enumerate(families):
+        fam_groups[fam].append(i)
+    for fam, indices in sorted(fam_groups.items()):
+        fam_corr = [correct[i] for i in indices]
+        fam_preds = [pred_norms[i] for i in indices]
+        fam_refs  = [ref_norms[i]  for i in indices]
+        fam_acc   = float(np.mean(fam_corr)) if fam_corr else 0.0
+        _, fam_macro = classification_metrics_per_option(fam_preds, fam_refs)
+        per_family[fam] = {
+            "n_samples":       len(indices),
+            "accuracy":        fam_acc,
+            "macro_precision": fam_macro["macro_precision"],
+            "macro_recall":    fam_macro["macro_recall"],
+            "macro_f1":        fam_macro["macro_f1"],
+        }
+
+    summary = {
+        "overall":     overall,
+        "option_wise": option_wise,
+        "per_type":    per_type,
+        "per_family":  per_family,
+    }
+    return overall, summary
 
 
 def save_batch_results(results, save_dir, start_idx, end_idx):

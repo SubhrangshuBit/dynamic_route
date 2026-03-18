@@ -19,9 +19,9 @@ train_vision_encoder : False
 # lora_merge_combination_type : "ties"
 
 # Dataset info
-dataset_name : "FrontalAtrophy"
-dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_balanced_train.json"
-eval_dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_balanced_test.json"
+dataset_name : "Hemorrhage"
+dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_exploded_train.json"
+eval_dataset_path : "dataset/naccqa/${dataset_name}/NACC_conversationsQAs_exploded_test.json"
 
 # Task
 task : "QA"  # RRG, QA, or ALL
@@ -36,10 +36,10 @@ hf_read_token : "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"  # Hugging Face `read` T
 hf_write_token : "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"  # Hugging Face `write` Token
 
 # Saving path
-result_dir : "./results/${dataset_name}/"
-save_dir : "./save_folder/checkpoints/${dataset_name}/"
-logs_save_dir : "./save_folder/logs/${dataset_name}/"
-video_folder : "./vllm_cache/${dataset_name}"
+result_dir : "./results/ablation/${dataset_name}/"
+save_dir : "./save_folder/checkpoints/ablation/${dataset_name}/"
+logs_save_dir : "./save_folder/logs/ablation/${dataset_name}/"
+video_folder : "./vllm_cache/${dataset_name}/"
 
 # Resume from checkpoint
 # resume_from_checkpoint : "${save_dir}/checkpoint-100/"

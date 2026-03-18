@@ -176,7 +176,7 @@ def df_to_conversation_nacc(df: pd.DataFrame, out_path: str, gpt_cols=["FINDINGS
             "Variable Definition": row.get('variable_definition', ''),
             "Question Type ID": row.get('question_type_id', 0),
             "Question Type": row.get('question_type', ''),
-            "Question": row.get('question', ''),
+            "Question": row.get('question', '') + "\n" + row.get('options', ''),
             "Answer": row.get('correct_answer', ''),
             "Answer Text": row.get('explanation', ''),
         }
