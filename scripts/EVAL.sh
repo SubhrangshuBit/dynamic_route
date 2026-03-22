@@ -4,24 +4,24 @@
 #$ -P vkolagrp
 
 # Request CPUs (typically # GPUs * 2)
-#$ -pe omp 8
-#$ -l mem_per_core=8G
+#$ -pe omp 16
 
 #$ -m bea
 
 # Request GPU 
-#$ -l gpus=4
+#$ -l gpus=2
 #$ -l gpu_memory=48G
 
-#$ -l h_rt=6:00:00
-#$ -o logs/$JOB_NAME.$JOB_ID.out
-#$ -e logs/$JOB_NAME.$JOB_ID.err
+#$ -N eval_experiment_A
+#$ -l h_rt=12:00:00
+#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
+#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
 
 # Access the current working directory
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # Job script logs
-mkdir -p logs
+mkdir -p logs/experiment_A
 
 # Activate the environment
 module load miniconda
@@ -46,5 +46,8 @@ echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
 # Evaluate the model
-# python3 eval/eval_naccqa.py
-python3 eval/inference.py
+python3 eval/eval_naccqa.py \
+    --dataset_path dataset/ghqa/GHQA_conversationsQAs_expanded.json \
+    --result_dir results/experiment_A \
+    --logs_save_dir save_folder/logs/experiment_A/
+# python3 eval/inference.py

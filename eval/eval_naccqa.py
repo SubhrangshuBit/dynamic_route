@@ -24,7 +24,7 @@ from logging import DEBUG, INFO, basicConfig
 import torch
 from vllm import LLM, SamplingParams
 
-from lib.data_manager import RadiologyDataset
+from lib.data.data_manager import RadiologyDataset
 from utils.utils import CustomStream, extract_answer, extract_answer_by_type, load_config, pretty_print_qa
 from utils.evaluation import (
     build_prompts_for_batch,
@@ -414,7 +414,7 @@ if __name__ == "__main__":
     dataset = RadiologyDataset(file_path=args.dataset_path)
     
     # NOTE: Setting the ablation samples
-    args.ablation_samples = len(dataset)
+    # args.ablation_samples = len(dataset)
     print(f"Ablation samples: {args.ablation_samples} ({'disabled' if args.ablation_samples == 0 else 'enabled'})")
     
     main(args, dataset, llm, video_folder)

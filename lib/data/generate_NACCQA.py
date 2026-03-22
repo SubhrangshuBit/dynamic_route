@@ -7,15 +7,15 @@ from typing import Dict, List, Any
 nacc_variable_definitions = {
     'CVDIMAG1': 'Single strategic infarct',
     'CVDIMAG2': 'Multiple infarcts',
-    'HIPPATR': 'Hippocampal atrophy',
-    'IMAGLAC': 'Lacunar infarct(s)',
+    'IMAGLAC':  'Lacunar infarct(s)',
+    'INFNETW':  'Cystic infarction in cognitive network(s)',
+    'HIPPATR':  'Hippocampal atrophy',
+    'MRFTLD':   'Frontal or anterior temporal atrophy for frontotemporal lobar degeneration',
     'IMAGMACH': 'Macrohemorrhage(s)',
     'IMAGMICH': 'Microhemorrhage(s)',
     'IMAGEWMH': 'Extensive white-matter hyperintensity',
-    'INFNETW': 'Cystic infarction in cognitive network(s)',
-    'INFWMH': 'Combined infarction, extensive white-matter hyperintensity, and executive impairment',
-    'STKIMAG': 'Stroke confirmed by neuroimaging',
-    'MRFTLD': 'Frontal or anterior temporal atrophy for frontotemporal lobar degeneration'
+    'INFWMH':   'Combined infarction, extensive white-matter hyperintensity, and executive impairment',
+    'STKIMAG':  'Stroke confirmed by neuroimaging',
 }
 
 # Value mappings from NACC dictionary

@@ -36,9 +36,9 @@ hf_read_token : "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"  # Hugging Face `read` T
 hf_write_token : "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"  # Hugging Face `write` Token
 
 # Saving path
-result_dir : "./results/ablation/${dataset_name}/"
-save_dir : "./save_folder/checkpoints/ablation/${dataset_name}/"
-logs_save_dir : "./save_folder/logs/ablation/${dataset_name}/"
+result_dir : "./results/experiment_A/${dataset_name}/"
+save_dir : "./save_folder/checkpoints/experiment_A/${dataset_name}/"
+logs_save_dir : "./save_folder/logs/experiment_A/${dataset_name}/"
 video_folder : "./vllm_cache/${dataset_name}/"
 
 # Resume from checkpoint

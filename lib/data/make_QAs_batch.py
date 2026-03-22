@@ -727,14 +727,7 @@ async def process_record(sample: dict, semaphore: asyncio.Semaphore,
                 "Question":           result["question"],
                 "Answer":             result["answer"],
                 "Answer Text":        orig_answer_text,
-                "Derived From": {
-                    "Original Question Type ID": original_qtype_id,
-                    "Original Question Type":    original_qtype,
-                    "Original Question":         orig_question,
-                    "Original Answer":           orig_answer,
-                    "Original Answer Text":      orig_answer_text,
-                    "Number of Attempts":        result["num_attempts"],
-                },
+                "Number of Attempts": result["num_attempts"],
             })
 
     return {

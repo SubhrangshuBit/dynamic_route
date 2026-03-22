@@ -1,10 +1,7 @@
-# Activate the environment
-module load miniconda
-conda activate /projectnb/vkolagrp/brucejia/.conda/envs/testing
-module load cuda
+# Singularity image (pull once with: singularity pull docker://vllm/vllm-openai:v0.11.2)
+SIF=/projectnb/vkolagrp/sbit/.singularity/vllm-openai_v0.11.2.sif
 
-# Environment variables
-export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data # NLTK data
+# Environment variables (passed into container via --env)
 export HF_HOME=/projectnb/vkolagrp/$USER/huggingface # Hugging Face home
 export TRANSFORMERS_CACHE=$HF_HOME/transformers # Transformers cache
 export HF_DATASETS_CACHE=$HF_HOME/datasets # Hugging Face datasets cache
@@ -20,11 +17,23 @@ GPU_UUID=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=uuid --format=csv,n
 echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
-# Serve the model
-VLLM_RPC_TIMEOUT=100000 vllm serve Qwen/Qwen3-Next-80B-A3B-Instruct \
-    --distributed-executor-backend mp \
-    --tensor_parallel_size 4 \
-    --gpu-memory-utilization 0.90 \
-    --api-key token-abc123 \
-    --max-model-len 32768 \
-    --enforce-eager
+# Serve the model via Singularity container (bypasses GLIBC 2.28 limitation)
+VLLM_RPC_TIMEOUT=100000 singularity exec --nv \
+    --bind /projectnb/vkolagrp \
+    --env HF_HOME=$HF_HOME \
+    --env TRANSFORMERS_CACHE=$TRANSFORMERS_CACHE \
+    --env HF_DATASETS_CACHE=$HF_DATASETS_CACHE \
+    --env VLLM_CACHE_ROOT=$VLLM_CACHE_ROOT \
+    --env TRITON_CACHE_DIR=$TRITON_CACHE_DIR \
+    --env TORCH_COMPILE_CACHE_DIR=$TORCH_COMPILE_CACHE_DIR \
+    --env TORCH_DISTRIBUTED_DEBUG=$TORCH_DISTRIBUTED_DEBUG \
+    --env TORCHELASTIC_ERROR_FILE=$TORCHELASTIC_ERROR_FILE \
+    --env TOKENIZERS_PARALLELISM=$TOKENIZERS_PARALLELISM \
+    $SIF \
+    vllm serve Qwen/Qwen3-Next-80B-A3B-Instruct \
+        --distributed-executor-backend mp \
+        --tensor_parallel_size 4 \
+        --gpu-memory-utilization 0.90 \
+        --api-key token-abc123 \
+        --max-model-len 32768 \
+        --enforce-eager

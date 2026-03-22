@@ -40,8 +40,8 @@ echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
 # Create the dataset
-python3 lib/make_QAs_batch.py \
-    --input dataset/naccqa/NACC_conversationsQAs_exploded.json \
-    --output NACC_conversationsQAs_exploded_expanded.json \
+python3 lib/data/review_QAs_batch.py \
+    --input dataset/ghqa/GH_conversationsQAs_exploded_train.json \
+    --output GHQA_conversationsQAs_expanded.json \
     --result_dir results/dataset/RUNNING_LOGS_QA_EXPANSION \
     --concurrency 64

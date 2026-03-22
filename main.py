@@ -10,7 +10,7 @@ import yaml
 import torch
 from datetime import datetime
 
-from lib.data_manager import RadiologyDataset
+from lib.data.data_manager import RadiologyDataset
 from lib.model_loader import load_model, trainer_loader, MRIVideoDataset, kfold_trainer_loader
 from utils.utils import CustomStream, load_config
 
