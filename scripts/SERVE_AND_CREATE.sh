@@ -5,11 +5,10 @@
 #$ -l gpu_memory=48G
 #$ -l h_rt=12:00:00
 #$ -m bea
-#$ -o logs/dataset/$JOB_NAME.$JOB_ID.out
-#$ -e logs/dataset/$JOB_NAME.$JOB_ID.err
+#$ -o logs/parse_reports_GH/$JOB_NAME.$JOB_ID.out
+#$ -e logs/parse_reports_GH/$JOB_NAME.$JOB_ID.err
 
 cd /projectnb/vkolagrp/sbit/dynamic_route
-mkdir -p logs
 
 # --- Serve ---
 source scripts/SERVE.sh &
@@ -25,10 +24,10 @@ echo "vllm server is ready."
 module load miniconda
 conda activate /projectnb/vkolagrp/brucejia/.conda/envs/inference
 
-python3 lib/data/review_QAs_batch.py \
-    --input dataset/ghqa/GH_conversationsQAs_exploded_train.json \
-    --output GHQA_conversationsQAs_expanded.json \
-    --result_dir results/dataset/RUNNING_LOGS_QA_EXPANSION \
+echo "Loading parsing function..."
+python3 lib/data/parse_reports.py \
+    --input /projectnb/vkolagrp/projects/neurovlm/data/GradientHealth_parsed_reports_with_QC_with_retry_full.csv \
+    --output dataset/ghqa/GH_assignments.json \
     --concurrency 64
 
 # Shut down server

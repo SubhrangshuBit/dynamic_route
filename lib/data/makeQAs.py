@@ -19,6 +19,7 @@ import asyncio
 import logging
 from datetime import datetime
 from argparse import ArgumentParser
+from typing import Tuple
 
 from tqdm.asyncio import tqdm_asyncio
 from openai import AsyncOpenAI, DefaultAioHttpClient
@@ -740,52 +741,73 @@ async def process_record(sample: dict, semaphore: asyncio.Semaphore,
 
 
 # =============================================================================
+# Checkpoint helpers
+# =============================================================================
+
+def _checkpoint_path(out_dir: str, output_file: str) -> str:
+    return os.path.join(out_dir, output_file.replace(".json", ".checkpoint.json"))
+
+
+def _load_checkpoint(out_dir: str, output_file: str) -> Tuple[set, list]:
+    """Load done IDs from checkpoint file and existing records from output file."""
+    ckpt = _checkpoint_path(out_dir, output_file)
+    full_path = os.path.join(out_dir, output_file)
+    done_ids: set = set()
+    existing_records: list = []
+    if os.path.exists(ckpt):
+        with open(ckpt, encoding="utf-8") as f:
+            done_ids = set(json.load(f).get("done_ids", []))
+        if done_ids and os.path.exists(full_path):
+            with open(full_path, encoding="utf-8") as f:
+                existing_records = json.load(f)
+    return done_ids, existing_records
+
+
+def _save_checkpoint(out_dir: str, output_file: str, done_ids: set, all_records: list) -> None:
+    """Write checkpoint log and update the output JSON with all records so far."""
+    with open(_checkpoint_path(out_dir, output_file), "w", encoding="utf-8") as f:
+        json.dump({"done_ids": sorted(done_ids)}, f, ensure_ascii=False)
+    with open(os.path.join(out_dir, output_file), "w", encoding="utf-8") as f:
+        json.dump(all_records, f, indent=2, ensure_ascii=False)
+
+
+# =============================================================================
 # Main
 # =============================================================================
 
 async def main(args, data: list, out_dir: str, output_file: str):
+    # Resume: skip records already in the checkpoint
+    done_ids, all_data = _load_checkpoint(out_dir, output_file)
+    if done_ids:
+        n_total = len(data)
+        data = [s for s in data if str(s.get("ID", "")) not in done_ids]
+        print(f"Resuming: {len(done_ids)}/{n_total} already done, {len(data)} remaining.")
+    else:
+        print("No checkpoint found — starting fresh.")
+
     semaphore = asyncio.Semaphore(args.concurrency)
     client = create_client()
-
-    batch_size = 64
-    batch_data = []
-    batch_index = 0
-    all_data = []
 
     n_types = len(question_type_ids)
     print(f"Records: {len(data)}, Types per record: {n_types}, "
           f"Total QA generations: {len(data) * n_types}\n")
 
+    batch_buf: list = []
     tasks = [process_record(sample, semaphore, client=client) for sample in data]
 
     for coro in tqdm_asyncio.as_completed(tasks, total=len(tasks), desc="Records completed"):
         record = await coro
-        batch_data.append(record)
         all_data.append(record)
+        done_ids.add(str(record.get("ID", "")))
+        batch_buf.append(record)
 
-        if len(batch_data) >= batch_size:
-            batch_index += 1
-            batch_path = os.path.join(
-                out_dir, output_file.replace(".json", f"_batch_{batch_index}.json")
-            )
-            with open(batch_path, "w", encoding="utf-8") as f:
-                json.dump(batch_data, f, indent=2, ensure_ascii=False)
-            print(f"\nSaved batch {batch_index} ({len(batch_data)} records) → {batch_path}")
-            batch_data = []
+        if len(batch_buf) >= 64:
+            _save_checkpoint(out_dir, output_file, done_ids, all_data)
+            print(f"\nCheckpoint: {len(done_ids)} done.")
+            batch_buf = []
 
-    if batch_data:
-        batch_index += 1
-        batch_path = os.path.join(
-            out_dir, output_file.replace(".json", f"_batch_{batch_index}.json")
-        )
-        with open(batch_path, "w", encoding="utf-8") as f:
-            json.dump(batch_data, f, indent=2, ensure_ascii=False)
-        print(f"\nSaved final batch {batch_index} ({len(batch_data)} records) → {batch_path}")
-
-    full_path = os.path.join(out_dir, output_file)
-    with open(full_path, "w", encoding="utf-8") as f:
-        json.dump(all_data, f, indent=2, ensure_ascii=False)
-    print(f"\nSaved {len(all_data)} records → {full_path}")
+    _save_checkpoint(out_dir, output_file, done_ids, all_data)
+    print(f"\nSaved {len(all_data)} records → {os.path.join(out_dir, output_file)}")
 
     await client.close()
 

@@ -2,6 +2,31 @@
 # ===============================
 # SYSTEM PROMPTS
 # ===============================
+# ===============================
+# PIPELINE PROMPTS (VQA construction)
+# ===============================
+SYSTEM_PROMPT_REPORT_PARSER = (
+    "You are a board-certified neuroradiologist with expertise in structured reporting. "
+    "Parse the provided radiology report into a precise JSON structure following the schema exactly. "
+    "Use only the allowed ontology values. Do not infer or hallucinate findings not stated in the report."
+)
+
+SYSTEM_PROMPT_VQA_GENERATOR = (
+    "You are a board-certified neuroradiologist. "
+    "Generate clinically accurate VQA pairs grounded strictly in the provided radiology report. "
+    "Do not hallucinate or add information not present in the report."
+)
+
+SYSTEM_PROMPT_VQA_REVIEWER = (
+    "You are a neuroradiology QA reviewer. "
+    "Be strict: every answer must be directly supported by the provided report text. "
+    "Do NOT introduce new clinical facts, do NOT rewrite or generate new QAs, "
+    "and do NOT infer beyond the report."
+)
+
+# ===============================
+# SYSTEM PROMPTS
+# ===============================
 SYSTEM_PROMPT_RRG = """
 You are an expert neuroradiologist.
 
