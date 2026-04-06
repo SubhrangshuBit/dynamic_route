@@ -1,26 +1,28 @@
 #!/bin/bash -l
 #-S /bin/bash
-# Set SCC project
 #$ -P vkolagrp
-
-# Request 4 CPUs
 #$ -pe omp 16
-
 #$ -m bea
+#$ -l gpus=2
+#$ -l gpu_memory=48G
+#$ -N eval_experiment_A
+#$ -l h_rt=12:00:00
+#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
+#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
 
-# Request 1 GPU 
-#$ -l gpus=1
-#$ -l gpu_type=H200
-#$ -l mem_per_core=8G
+# Access the current working directory
+cd /projectnb/vkolagrp/sbit/dynamic_route
 
-#$ -l h_rt=72:00:00
-#$ -o logs/$JOB_NAME.$JOB_ID.out
-#$ -e logs/$JOB_NAME.$JOB_ID.err
+# Job script logs
+mkdir -p logs/experiment_A
 
 # Activate the environment
-module load miniconda
-conda activate /projectnb/vkolagrp/brucejia/.conda/envs/inference
-module load cuda
+module load cuda/12.8
+module load gcc/12.2.0
+module load python3/3.12.4
+module load openmpi
+module load uv
+source dymerge/bin/activate
 
 # Environment variables
 export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data # NLTK data
@@ -33,14 +35,23 @@ export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/$USER/.cache # Torch compile 
 export TORCH_DISTRIBUTED_DEBUG=DETAIL # Torch distributed debug
 export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json" # Torch elastic error file
 export TOKENIZERS_PARALLELISM=false # Disable tokenizer parallelism
+export PYTORCH_ALLOC_CONF=expandable_segments:True # Reduce memory fragmentation
+export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH # MPI shared libraries for DeepSpeed
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 
 # Print GPU information
-GPU_UUID=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=uuid --format=csv,noheader | head -n 1)
+FIRST_GPU=$(echo "$CUDA_VISIBLE_DEVICES" | cut -d',' -f1)
+GPU_UUID=$(nvidia-smi -i "$FIRST_GPU" --query-gpu=uuid --format=csv,noheader | head -n 1)
+NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
-
-# Evaluate the model
-# python3 eval/eval_naccqa.py
+echo "Using $NUM_GPUS GPUs"
 
 # Train the model
-python3 main.py
+accelerate launch \
+  --num_processes $NUM_GPUS \
+  --num_machines 1 \
+  --gpu_ids "$CUDA_VISIBLE_DEVICES" \
+  --mixed_precision bf16 \
+  --deepspeed_config_file configs/ds_config.json \
+  main.py

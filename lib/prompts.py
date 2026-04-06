@@ -1,10 +1,10 @@
 # coding=utf-8
-# ===============================
-# SYSTEM PROMPTS
-# ===============================
-# ===============================
-# PIPELINE PROMPTS (VQA construction)
-# ===============================
+"""System prompts and per-question-type prompt instructions."""
+
+# =============================================================================
+# Pipeline prompts (VQA dataset construction)
+# =============================================================================
+
 SYSTEM_PROMPT_REPORT_PARSER = (
     "You are a board-certified neuroradiologist with expertise in structured reporting. "
     "Parse the provided radiology report into a precise JSON structure following the schema exactly. "
@@ -24,9 +24,10 @@ SYSTEM_PROMPT_VQA_REVIEWER = (
     "and do NOT infer beyond the report."
 )
 
-# ===============================
-# SYSTEM PROMPTS
-# ===============================
+# =============================================================================
+# Inference system prompts
+# =============================================================================
+
 SYSTEM_PROMPT_RRG = """
 You are an expert neuroradiologist.
 
@@ -38,17 +39,6 @@ Rules:
 - Do NOT include clinical history.
 - Do NOT restate the provided context.
 - Use formal, professional radiology report language.
-"""
-
-SYSTEM_PROMPT_QA_OLD = """
-You are an expert neuroradiologist analyzing brain MRI scans.
-Task: Answer questions based strictly on visual findings in the provided MRI images.
-
-Rules:
-* Base your answer only on what you observe in the imaging
-* Do not infer findings that are not visible in the provided sequences
-* Do not explain your reasoning or add commentary
-* If the imaging sequences are insufficient to answer the question, indicate this
 """
 
 SYSTEM_PROMPT_QA = """
@@ -102,22 +92,22 @@ ANSWER FORMAT RULES (by question type):
 The output must consist ONLY of the answer, with no additional text.
 """
 
-# ===============================
-# PROMPTS FOR QA TASKS
-# ===============================
-prompts_list = {
-    "Factual QA": "- Provide a concise, complete sentence answer",
-    "Yes/No QA": '- Answer with only "Yes" or "No"',
-    "Multiple Choice QA": '- Answer only with the option letter (e.g., "A", "B", "C").',
-    "Classification": '- Answer with only the category name',
-    "True/False": '- Answer with only "True" or "False"',
-    "Extraction": "- Extract and return only the relevant phrase",
-    "Opposite Statement (Contradiction)": '- Answer with only "Yes" or "No"',
-    "Fill-in-the-Blank": "- Provide only the missing word(s)",
-    "Cloze (Masked Word)": "- Provide only the masked word(s)",
-    "Sentence Completion": "- Provide only the completing phrase",
-    "Minimal Pair Discrimination": "- Answer with only the correct option letter",
-    "Choice Verification": "- Answer with only the correct option letter",
-    "Radiology Report Generation": "- Generate a structured report with FINDINGS and IMPRESSION sections."
-}
+# =============================================================================
+# Per-question-type prompt instructions
+# =============================================================================
 
+prompts_list = {
+    "Factual QA":                          "- Provide a concise, complete sentence answer",
+    "Yes/No QA":                           '- Answer with only "Yes" or "No"',
+    "Multiple Choice QA":                  '- Answer only with the option letter (e.g., "A", "B", "C").',
+    "Classification":                      "- Answer with only the category name",
+    "True/False":                          '- Answer with only "True" or "False"',
+    "Extraction":                          "- Extract and return only the relevant phrase",
+    "Opposite Statement (Contradiction)":  '- Answer with only "Yes" or "No"',
+    "Fill-in-the-Blank":                   "- Provide only the missing word(s)",
+    "Cloze (Masked Word)":                 "- Provide only the masked word(s)",
+    "Sentence Completion":                 "- Provide only the completing phrase",
+    "Minimal Pair Discrimination":         "- Answer with only the correct option letter",
+    "Choice Verification":                 "- Answer with only the correct option letter",
+    "Radiology Report Generation":         "- Generate a structured report with FINDINGS and IMPRESSION sections.",
+}

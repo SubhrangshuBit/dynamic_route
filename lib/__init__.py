@@ -1,16 +1,18 @@
 # coding=utf-8
-"""Lib package: data manager, model loader, and prompts."""
+"""Lib package: dataset, model, trainer, and prompts."""
 
-from lib.data.data_manager import RadiologyDataset
-from lib.model_loader import load_model, MRIVideoDataset, trainer_loader
-from lib.prompt_file import SYSTEM_PROMPT_QA, SYSTEM_PROMPT_RRG, prompts_list
+from lib.dataset import RadiologyDataset
+from lib.model import load_model
+from lib.trainer import MRIVideoDataset, trainer_loader, kfold_trainer_loader
+from lib.prompts import SYSTEM_PROMPT_QA, SYSTEM_PROMPT_RRG, prompts_list
 
 __all__ = [
     "RadiologyDataset",
     "load_model",
     "MRIVideoDataset",
-    "prompts_list",
+    "trainer_loader",
+    "kfold_trainer_loader",
     "SYSTEM_PROMPT_QA",
     "SYSTEM_PROMPT_RRG",
-    "trainer_loader",
+    "prompts_list",
 ]

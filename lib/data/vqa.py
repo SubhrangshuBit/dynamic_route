@@ -3,8 +3,8 @@
 """
 Step 3 — Multi-Granularity VQA Generation.
 
-Reads condition_assignments.json (output of parse_reports.py) and generates
-VQA pairs at four tiers of cognitive complexity using Qwen3-Next-80B via the
+Reads condition_assignments.json (output of gh.py parse) and generates VQA
+pairs at four tiers of cognitive complexity using Qwen3-Next-80B via the
 async generator + reviewer loop.
 
 Tier 1 — Binary Detection      (~40%): closed-ended presence/absence
@@ -20,29 +20,26 @@ Output format matches RadiologyDataset / pipeline format:
   {ID, 3Dimage, conversations, modality_map, QAs[]}
 
 Run:
-    python lib/data/generate_vqa.py \\
-        --input  dataset/condition_assignments.json \\
-        --output dataset/vqa_pairs.json \\
-        --concurrency 64
+    python lib/data/vqa.py --input  dataset/condition_assignments.json \\
+                            --output dataset/ghqa/vqa_pairs.json \\
+                            --concurrency 64
 """
 
 import os
 import re
-import sys
 import json
 import asyncio
 import logging
-from datetime import datetime
 from argparse import ArgumentParser
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Tuple
 
 from tqdm.asyncio import tqdm_asyncio
 from openai import AsyncOpenAI, DefaultAioHttpClient
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-from prompt_file import SYSTEM_PROMPT_VQA_GENERATOR, SYSTEM_PROMPT_VQA_REVIEWER
+from lib.prompts import SYSTEM_PROMPT_VQA_GENERATOR, SYSTEM_PROMPT_VQA_REVIEWER
 
 
 # =============================================================================
@@ -51,8 +48,8 @@ from prompt_file import SYSTEM_PROMPT_VQA_GENERATOR, SYSTEM_PROMPT_VQA_REVIEWER
 
 TIERS = {
     1: {
-        "name":   "Binary Detection",
-        "weight": 0.40,
+        "name":        "Binary Detection",
+        "weight":      0.40,
         "description": (
             "Generate a closed-ended binary presence/absence question about the specific finding. "
             "The question must be answerable with Yes or No. "
@@ -60,8 +57,8 @@ TIERS = {
         "answer_format": "Yes or No (one word only).",
     },
     2: {
-        "name":   "Localization",
-        "weight": 0.25,
+        "name":        "Localization",
+        "weight":      0.25,
         "description": (
             "Generate a question asking WHERE in the brain the finding is located. "
             "The answer must name the specific anatomical region(s) from the report."
@@ -69,8 +66,8 @@ TIERS = {
         "answer_format": "Anatomical region(s), concise (≤15 words).",
     },
     3: {
-        "name":   "Characterization",
-        "weight": 0.20,
+        "name":        "Characterization",
+        "weight":      0.20,
         "description": (
             "Generate a question asking about the morphological or qualitative features of the finding "
             "(e.g. distribution pattern, severity, symmetry, signal characteristics). "
@@ -79,8 +76,8 @@ TIERS = {
         "answer_format": "Descriptive phrase directly from the report findings (≤30 words).",
     },
     4: {
-        "name":   "Clinical Reasoning",
-        "weight": 0.15,
+        "name":        "Clinical Reasoning",
+        "weight":      0.15,
         "description": (
             "Generate a question requiring integration of multiple findings or clinical context, "
             "such as differential diagnosis, acuity (acute vs chronic), or overall interpretation. "
@@ -142,7 +139,9 @@ def _build_findings_summary(record: dict) -> str:
         conf    = f.get("confidence", "definite")
         primary = "PRIMARY" if f.get("is_primary") else "incidental"
         desc    = f.get("description", "")
-        lines.append(f"  [{primary}] {ftype} in {region} ({lat}, {sev}, confidence={conf}) — \"{desc}\"")
+        lines.append(
+            f"  [{primary}] {ftype} in {region} ({lat}, {sev}, confidence={conf}) — \"{desc}\""
+        )
     if not lines:
         lines.append("  No structured findings extracted.")
     impression = record.get("impression", {})
@@ -160,7 +159,7 @@ def _positive_user_prompt(record: dict, condition: str, tier_id: int) -> str:
     raw_f     = record.get("raw_findings", "")
     raw_i     = record.get("raw_impression", "")
     return (
-        f"Study ID: {record['StudyID']}\n"
+        f"Study Instance ID: {record['study_instance_uid']}\n"
         f"Condition focus: {condition} — {cond_desc}\n\n"
         f"Structured Findings:\n{summary}\n\n"
         f"Raw Report:\nFINDINGS: {raw_f}\nIMPRESSION: {raw_i}\n\n"
@@ -178,10 +177,11 @@ def _negative_tier1_user_prompt(record: dict, absent_condition: str) -> str:
     cond_desc = CONDITION_DESCRIPTIONS[absent_condition]
     summary   = _build_findings_summary(record)
     return (
-        f"Study ID: {record['StudyID']}\n"
+        f"Study ID: {record['study_instance_uid']}\n"
         f"Condition focus: {absent_condition} — {cond_desc}\n\n"
         f"Structured Findings:\n{summary}\n\n"
-        f"Raw Report:\nFINDINGS: {record.get('raw_findings','')}\nIMPRESSION: {record.get('raw_impression','')}\n\n"
+        f"Raw Report:\nFINDINGS: {record.get('raw_findings','')}\n"
+        f"IMPRESSION: {record.get('raw_impression','')}\n\n"
         f"Task: Generate a Tier 1 (Binary Detection) VQA pair.\n"
         f"This is a NEGATIVE example — the study does NOT contain {cond_desc}.\n"
         f"Generate a Yes/No question asking about {cond_desc}. The correct answer is 'No'.\n"
@@ -192,7 +192,8 @@ def _negative_tier1_user_prompt(record: dict, absent_condition: str) -> str:
     )
 
 
-def _reviewer_prompt(original_prompt: str, question: str, answer: str, raw_findings: str, raw_impression: str) -> str:
+def _reviewer_prompt(original_prompt: str, question: str, answer: str,
+                     raw_findings: str, raw_impression: str) -> str:
     return (
         f"Review the following VQA pair for clinical accuracy and report grounding.\n\n"
         f"Original task: {original_prompt[:300]}...\n\n"
@@ -205,10 +206,6 @@ def _reviewer_prompt(original_prompt: str, question: str, answer: str, raw_findi
         f"<FEEDBACK>your feedback</FEEDBACK>"
     )
 
-
-# =============================================================================
-# QA extraction helper
-# =============================================================================
 
 def _extract_qa(text: str):
     q = re.findall(r"<QUESTION>\s*(.*?)\s*</QUESTION>", text, re.DOTALL)
@@ -228,7 +225,7 @@ async def generate_qa(
     client: AsyncOpenAI,
     max_attempts: int = 5,
 ) -> dict | None:
-    """Generator + reviewer loop (same pattern as make_QAs_batch.py)."""
+    """Generator + reviewer loop."""
     APPROVED = "<DECISION>APPROVED</DECISION>"
     async with semaphore:
         question, answer, feedback = "", "", None
@@ -280,7 +277,7 @@ async def process_record(
     semaphore: asyncio.Semaphore,
     client: AsyncOpenAI,
 ) -> list:
-    """Generate all VQA pairs for one study. Returns list of pipeline-format records."""
+    """Generate all VQA pairs for one study."""
     conditions          = record.get("conditions", [])
     negative_conditions = record.get("negative_conditions", [])
     raw_f = record.get("raw_findings", "")
@@ -295,7 +292,7 @@ async def process_record(
     )
 
     base = {
-        "ID":            record["StudyID"],
+        "ID":            record["study_instance_uid"],
         "3Dimage":       [],
         "conversations": [{"from": "human", "value": clinical_context.strip()}],
         "modality_map":  {},
@@ -304,7 +301,6 @@ async def process_record(
     outputs: list = []
     positive_conditions = [c for c in conditions if c not in ("NORMAL", "OTHER")]
 
-    # Positive examples across all tiers
     for cond in positive_conditions:
         for tier_id, n_target in tier_targets.items():
             for _ in range(n_target):
@@ -327,7 +323,6 @@ async def process_record(
                 }]
                 outputs.append(rec)
 
-    # Tier-1 negative examples for absent conditions
     for absent_cond in negative_conditions:
         prompt = _negative_tier1_user_prompt(record, absent_cond)
         result = await generate_qa(prompt, raw_f, raw_i, semaphore, client)
@@ -360,7 +355,6 @@ def _checkpoint_path(output_path: str) -> str:
 
 
 def _load_checkpoint(output_path: str) -> Tuple[set, list]:
-    """Load done StudyIDs from checkpoint file and existing VQA records from output file."""
     ckpt = _checkpoint_path(output_path)
     done_ids: set = set()
     existing_records: list = []
@@ -374,7 +368,6 @@ def _load_checkpoint(output_path: str) -> Tuple[set, list]:
 
 
 def _save_checkpoint(output_path: str, done_ids: set, all_records: list) -> None:
-    """Write checkpoint log and update the output JSON with all VQA records so far."""
     with open(_checkpoint_path(output_path), "w", encoding="utf-8") as f:
         json.dump({"done_ids": sorted(done_ids)}, f, ensure_ascii=False)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -395,11 +388,10 @@ async def main(args):
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
 
-    # Resume: skip studies already in the checkpoint
     done_ids, all_records = _load_checkpoint(args.output)
     if done_ids:
         n_total = len(valid)
-        valid = [r for r in valid if str(r.get("StudyID", "")) not in done_ids]
+        valid = [r for r in valid if str(r.get("study_instance_uid", "")) not in done_ids]
         print(f"Resuming: {len(done_ids)}/{n_total} already done, {len(valid)} remaining.")
     else:
         print("No checkpoint found — starting fresh.")
@@ -413,7 +405,7 @@ async def main(args):
         batch_buf: list = []
 
         async def _process(rec):
-            return rec["StudyID"], await process_record(rec, TIER_TARGETS, semaphore, client)
+            return rec["study_instance_uid"], await process_record(rec, TIER_TARGETS, semaphore, client)
 
         tasks = [_process(rec) for rec in valid]
         for coro in tqdm_asyncio.as_completed(tasks, total=len(tasks), desc="Generating VQA"):
@@ -421,7 +413,6 @@ async def main(args):
             done_ids.add(str(study_id))
             all_records.extend(pairs)
             batch_buf.extend(pairs)
-
             if len(batch_buf) >= 64:
                 _save_checkpoint(args.output, done_ids, all_records)
                 print(f"Checkpoint: {len(done_ids)} done.")
@@ -445,10 +436,9 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description="Generate multi-granularity VQA pairs (Step 3).")
-    parser.add_argument("--input",       type=str, default="dataset/condition_assignments.json")
-    parser.add_argument("--output",      type=str, default="dataset/vqa_pairs.json")
-    parser.add_argument("--concurrency", type=int, default=64,
-                        help="Max concurrent LLM calls.")
+    parser.add_argument("--input",       default="dataset/condition_assignments.json")
+    parser.add_argument("--output",      default="dataset/vqa_pairs.json")
+    parser.add_argument("--concurrency", type=int, default=64)
     args = parser.parse_args()
 
     time_now = datetime.now()

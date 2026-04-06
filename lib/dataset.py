@@ -332,8 +332,8 @@ class RadiologyDataset(Dataset):
         self.ALL_MODALITIES = [
             "T1", "T1CE", "T2", "FLAIR", "T2_STAR", "SWI", 
             "DWI", "DTI", "Diffusion", "ADC",
-            # "BSSFP", "DCE_PITUITARY", "FIELDMAP",
-            # "MRA", "MRV", "PD",
+            "BSSFP", "DCE_PITUITARY", "FIELDMAP",
+            "MRA", "MRV", "PD",
             "REFORMAT", "UNKNOWN_DIAGNOSTIC"
         ]
         
@@ -346,6 +346,7 @@ class RadiologyDataset(Dataset):
         self.data = []
         answer_counter = Counter()
         self.sample_labels: List[Union[str, None]] = []
+        self.path_labels: List[Union[str, None]] = []
         skipped = set()
         for idx, record in enumerate(self.all_data):
             record_id = record["ID"]
@@ -369,6 +370,7 @@ class RadiologyDataset(Dataset):
                     if ans is not None:
                         answer_counter[str(ans)] += 1
             self.sample_labels.append(f"Answer: {first_ans}")
+            self.path_labels.append('Normal' if record['NORMAL'] == 'Normal' else 'Abnormal')
 
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
         if skipped:
@@ -404,17 +406,12 @@ class RadiologyDataset(Dataset):
         clinical_context, qa (with Question, Answer, etc.).
         """
         row = self.data[idx]
-
-        patient_id = row["ID"]
-
+        patient_id = row["NACCID"]
+        patient_identifier = row['ID']
         # ---------- Build modality → files ----------
         modality_map = self._build_modality_map(
             row.get("modality_map", {})
         )
-
-        # ---------- Context ----------
-        context = row["conversations"][0]["value"]
-        context = re.sub(r"\s+", " ", context).strip()
 
         # ---------- Q&A ----------
         qa_pair = row["QAs"][0]
@@ -435,17 +432,10 @@ class RadiologyDataset(Dataset):
                 if imgs:
                     full_modality_images[modality.replace("_", " ")] = imgs
 
-
-        # ======================================================
-        # Debug: print modality keys for each branch
-        # ======================================================
-        # print(f"\n[{patient_id}] Modality Keys:")
-        # print(f"  Full:        {sorted(full_modality_images.keys())}")
-
         return {
-            "id": patient_id,
-            "context": context,
-            "full_modality_images": full_modality_images,
-            "clinical_context": clinical_context,
+            "naccid": patient_id,
+            "id": patient_identifier,
             "qa": qa_pair,
+            "clinical_context": clinical_context,
+            "full_modality_images": full_modality_images,
         }

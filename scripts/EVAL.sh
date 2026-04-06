@@ -1,17 +1,10 @@
 #!/bin/bash -l
 #-S /bin/bash
-# Set SCC project
 #$ -P vkolagrp
-
-# Request CPUs (typically # GPUs * 2)
 #$ -pe omp 16
-
 #$ -m bea
-
-# Request GPU 
 #$ -l gpus=2
 #$ -l gpu_memory=48G
-
 #$ -N eval_experiment_A
 #$ -l h_rt=12:00:00
 #$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
@@ -24,9 +17,10 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 mkdir -p logs/experiment_A
 
 # Activate the environment
+module load cuda/12.8
+module load gcc/12.2.0
 module load miniconda
-conda activate neurolab
-module load cuda
+conda activate /projectnb/vkolagrp/brucejia/.conda/envs/testing
 
 # Environment variables
 export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data # NLTK data
@@ -39,6 +33,7 @@ export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/$USER/.cache # Torch compile 
 export TORCH_DISTRIBUTED_DEBUG=DETAIL # Torch distributed debug
 export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json" # Torch elastic error file
 export TOKENIZERS_PARALLELISM=false # Disable tokenizer parallelism
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route 
 
 # Print GPU information
 GPU_UUID=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=uuid --format=csv,noheader | head -n 1)
@@ -46,8 +41,5 @@ echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
 # Evaluate the model
-python3 eval/eval_naccqa.py \
-    --dataset_path dataset/ghqa/GHQA_conversationsQAs_expanded.json \
-    --result_dir results/experiment_A \
-    --logs_save_dir save_folder/logs/experiment_A/
-# python3 eval/inference.py
+python3 eval/evaluate.py \
+    --ablation_samples 0
