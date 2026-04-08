@@ -1,0 +1,107 @@
+# Experiment
+# =============================================================================
+experiment_name: 'experiment_A'
+dataset_name: 'TemporalAtrophy'
+
+# =============================================================================
+# Model
+# =============================================================================
+model_id: "Qwen/Qwen3.5-4B"
+
+# =============================================================================
+# LoRA (set use_lora: True to enable)
+# =============================================================================
+use_lora: True
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+lora_target_modules: ["visual.blocks.22.attn.qkv", "visual.blocks.23.attn.qkv"]
+lora_path: [
+  'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-300',
+  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-300',
+  'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/checkpoint-300',
+]
+
+# Optional: unfreeze vision components alongside LoRA
+train_vision_encoder: False
+train_vision_merger: False
+
+# Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
+lora_merge_density: 0.2
+lora_merge_weights: [1.0, 1.0, 1.0]
+lora_merge_combination_type: "dare_ties"
+
+# =============================================================================
+# Dataset
+# =============================================================================
+train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_train.json"
+val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
+test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
+
+# Task: "QA", "RRG", or "ALL"
+task: "QA"
+
+# K-Fold cross validation
+use_kfold: False
+n_splits: 3
+
+# =============================================================================
+# MRI Configuration
+# =============================================================================
+img_size: 128            # Frame resolution (pixels)
+num_slice: 64           # Max slices selected per volume
+temporal_merge_size: 2   # Frame count must be divisible by this
+
+# =============================================================================
+# Training
+# =============================================================================
+train_batch_size: 1
+train_max_len: 32768
+num_training_epoch: 3
+dataloader_num_workers: 6
+
+# Optimizer
+optim: "adamw_torch"
+learning_rate: 0.00005
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.05
+weight_decay: 0.01
+max_grad_norm: 1.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: True
+
+# Precision (bf16 recommended for Ampere+ GPUs)
+fp16: False
+bf16: True
+
+# Device
+device_map: "auto"
+
+# =============================================================================
+# Checkpointing & Logging
+# =============================================================================
+save_strategy: "steps"
+save_steps: 100
+save_total_limit: 3
+save_only_model: False
+logging_steps: 1
+log_save_platform: "wandb"
+wandb_project: "dynamic_route"
+wandb_run_name: "${experiment_name}"
+
+# Resume from checkpoint (uncomment to use)
+# resume_from_checkpoint: "${save_dir}/checkpoint-100/"
+
+# =============================================================================
+# Paths  (${dataset_name} is substituted automatically)
+# =============================================================================
+save_dir:        "save_folder/checkpoints/${experiment_name}/merged/${dataset_name}/"
+logs_save_dir:   "save_folder/logs/${experiment_name}/merged/${dataset_name}/"
+result_dir:      "results/${experiment_name}/merged/${dataset_name}/"
+video_folder:    "vllm_cache/merged/${dataset_name}/"
+
+# =============================================================================
+# HuggingFace tokens (replace with your own or use environment variables)
+# =============================================================================
+hf_read_token: ""   # Set HF_TOKEN env var or paste your read token here
+hf_write_token: ""  # Optional: for pushing models to HuggingFace Hub

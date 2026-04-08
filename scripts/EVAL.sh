@@ -18,9 +18,13 @@ mkdir -p logs/experiment_A
 
 # Activate the environment
 module load cuda/12.8
-module load gcc/12.2.0
+module load java/21.0.4
 module load miniconda
-conda activate /projectnb/vkolagrp/brucejia/.conda/envs/testing
+conda activate infer
+
+# Use the conda env's own libstdc++ (GCC 14, has CXXABI_1.3.15) instead of
+# any system/module gcc that is too old.
+export LD_LIBRARY_PATH=/projectnb/vkolagrp/sbit/.conda/envs/infer/lib:${LD_LIBRARY_PATH:-}
 
 # Environment variables
 export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data # NLTK data

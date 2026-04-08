@@ -30,7 +30,7 @@ from utils.io import load_config, CustomStream, pretty_print_qa
 from utils.video import images_to_video, select_slices
 from utils.text import extract_answer, extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics
-from utils.lora import resolve_lora_to_merged_path, _get_model_limits
+from utils.lora import get_lora_request, _get_model_limits
 
 
 # =============================================================================
@@ -135,13 +135,14 @@ def strip_videos_from_prompts(prompts):
 # Inference
 # =============================================================================
 
-def run_batch_inference(llm, prompts, sampling_params):
+def run_batch_inference(llm, prompts, sampling_params, lora_request=None):
     """Run vLLM chat completion on a list of prompts."""
     return llm.chat(
         prompts,
         sampling_params,
         chat_template_content_format="openai",
         chat_template_kwargs={"enable_thinking": False},
+        lora_request=lora_request,
         use_tqdm=True,
     )
 
@@ -150,7 +151,7 @@ def run_batch_inference(llm, prompts, sampling_params):
 # Video ablation
 # =============================================================================
 
-def run_video_ablation(llm, prompts, batch, sampling_params, preds_with_video, save_dir, start_idx):
+def run_video_ablation(llm, prompts, batch, sampling_params, preds_with_video, save_dir, start_idx, lora_request=None):
     """
     Run a text-only inference pass and compare against full-modality predictions.
 
@@ -162,7 +163,7 @@ def run_video_ablation(llm, prompts, batch, sampling_params, preds_with_video, s
     Returns:
         ablation_records (list[dict])
     """
-    text_only_outputs = run_batch_inference(llm, strip_videos_from_prompts(prompts), sampling_params)
+    text_only_outputs = run_batch_inference(llm, strip_videos_from_prompts(prompts), sampling_params, lora_request=lora_request)
 
     ablation_records = []
     n_changed = n_correct_with = n_correct_without = 0
@@ -371,7 +372,7 @@ def main(args, dataset, llm, video_folder):
 
         prompts, batch_video_dirs = build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache)
         all_batch_video_dirs.update(batch_video_dirs)
-        outputs = run_batch_inference(llm, prompts, sampling_params)
+        outputs = run_batch_inference(llm, prompts, sampling_params, lora_request=args.lora_request)
 
         batch_predictions, batch_ground_truths = [], []
         batch_question_type_ids, batch_question_types = [], []
@@ -480,6 +481,7 @@ def main(args, dataset, llm, video_folder):
                 llm=llm, prompts=entry["prompts"], batch=entry["batch"],
                 sampling_params=sampling_params, preds_with_video=entry["preds"],
                 save_dir=save_dir, start_idx=entry["start_idx"],
+                lora_request=args.lora_request,
             )
             all_ablation_records.extend(records)
     if all_ablation_records:
@@ -525,8 +527,8 @@ if __name__ == "__main__":
 
     args.dataset_name =   args.dataset_name or config.get("dataset_name", "Hemorrhage")
     args.dataset_path =   args.dataset_path or config.get("test_dataset_path")
-    args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
     args.img_size     =   args.img_size     or config.get("img_size", 128)
+    args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
 
     args.save_dir      = args.save_dir      or config.get("save_dir")
     args.logs_save_dir = args.logs_save_dir or config.get("logs_save_dir")
@@ -561,12 +563,17 @@ if __name__ == "__main__":
     num_gpus = torch.cuda.device_count()
     print(f"GPUs: {num_gpus}")
 
-    model_path = resolve_lora_to_merged_path(args.lora_path, config) if args.use_lora else args.model_name
     max_model_len, max_tokens = _get_model_limits(args.model_name)
     args.max_tokens = max_tokens
 
+    lora_request = None
+    if args.use_lora and args.lora_path:
+        lora_request = get_lora_request(args.lora_path)
+    args.lora_request = lora_request
+
+    max_lora_rank = config.get("lora_r", 64)
     llm = LLM(
-        model=model_path,
+        model=args.model_name,
         trust_remote_code=True,
         max_model_len=max_model_len,
         tensor_parallel_size=num_gpus,
@@ -574,6 +581,9 @@ if __name__ == "__main__":
         mm_processor_kwargs={"min_pixels": 28 * 28, "max_pixels": 128000 * 28 * 28, "fps": 1},
         mm_processor_cache_gb=128,
         gpu_memory_utilization=0.90,
+        enable_lora=args.use_lora,
+        max_lora_rank=max_lora_rank if args.use_lora else None,
+        enable_tower_connector_lora=args.use_lora,
     )
 
     dataset = RadiologyDataset(file_path=args.dataset_path)

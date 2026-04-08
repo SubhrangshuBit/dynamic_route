@@ -361,15 +361,6 @@ class RadiologyDataset(Dataset):
             self.data.append(record)
 
             # Collect labels without triggering expensive NIfTI loading.
-            qas = record.get("QAs", []) or []
-            first_ans = None
-            if qas:
-                first_ans = qas[0].get("Answer")
-                for qa in qas:
-                    ans = qa.get("Answer")
-                    if ans is not None:
-                        answer_counter[str(ans)] += 1
-            self.sample_labels.append(f"Answer: {first_ans}")
             self.path_labels.append('Normal' if record['NORMAL'] == 'Normal' else 'Abnormal')
 
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")

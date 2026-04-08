@@ -1,12 +1,75 @@
 # coding=utf-8
-"""LoRA adapter merging and model sequence-limit helpers."""
+"""LoRA adapter helpers for merging (PEFT) and vLLM native LoRA inference."""
 
 import os
 import json
-
 import torch
 from peft import PeftModel
+from safetensors.torch import load_file, save_file
 from transformers import AutoModelForImageTextToText, AutoProcessor
+
+
+# ---------------------------------------------------------------------------
+# vLLM checkpoint key remapping
+# ---------------------------------------------------------------------------
+# HF Trainer saves Qwen3.5 weights with key prefixes that don't match what
+# vLLM's weight mapper expects. Order matters: most specific prefixes first.
+_PREFIX_RULES = [
+    ("model.language_model.visual.",                        "model.visual."),
+    ("model.language_model.language_model.language_model.", "model.language_model."),
+    ("model.language_model.language_model.",                "model.language_model."),
+    ("model.language_model.model.",                         "model.language_model."),
+    ("language_model.language_model.",                      "model.language_model."),
+    ("language_model.model.",                               "model.language_model."),
+    ("model.language_model.lm_head.",                       "lm_head."),
+    ("language_model.lm_head.",                             "lm_head."),
+]
+
+def _remap_vllm_key(key):
+    for old, new in _PREFIX_RULES:
+        if key.startswith(old):
+            return new + key[len(old):]
+    if key.startswith("language_model.") and not key.startswith("language_model.lm_head."):
+        return "model." + key
+    if key.startswith("visual.") and not key.startswith("model.visual."):
+        return "model." + key
+    return key
+
+
+def _remap_checkpoint_keys(merged_dir):
+    """
+    Rewrite model.safetensors in-place with vLLM-compatible key names.
+    Handles both single-file and multi-shard safetensors checkpoints.
+    """
+    candidates = sorted(
+        f for f in os.listdir(merged_dir)
+        if f.endswith(".safetensors") and f.startswith("model")
+    )
+    if not candidates:
+        return
+
+    sd = {}
+    for fn in candidates:
+        sd.update(load_file(os.path.join(merged_dir, fn)))
+
+    new_sd = {}
+    n_remapped = 0
+    for k, v in sd.items():
+        nk = _remap_vllm_key(k)
+        if nk != k:
+            n_remapped += 1
+        if nk in new_sd:
+            raise ValueError(f"Key collision after remapping: '{k}' -> '{nk}'")
+        new_sd[nk] = v
+
+    if n_remapped == 0:
+        return
+
+    # Remove old shards and write a single remapped file
+    for fn in candidates:
+        os.remove(os.path.join(merged_dir, fn))
+    save_file(new_sd, os.path.join(merged_dir, "model.safetensors"))
+    print(f"Remapped {n_remapped}/{len(new_sd)} checkpoint keys for vLLM compatibility")
 
 
 def _get_model_limits(model_name):
@@ -18,57 +81,101 @@ def _get_model_limits(model_name):
     return 32768, 1024
 
 
-def resolve_lora_to_merged_path(model_name_or_path, config):
+def _extract_lora_tag(adapter_path):
     """
-    Resolve one or more LoRA adapters to a merged checkpoint path.
+    Extract a '{dataset_name}@{checkpoint_num}' tag from an adapter path.
 
-    - Single adapter: merge with base model, save to <adapter_path>-merged.
-    - Multiple adapters: merge using PEFT add_weighted_adapter (TIES / DARE-TIES),
-      save to <adapter_path>-merged-<combination_type>.
-    - Non-adapter path: returned as-is.
+    Expects paths of the form .../checkpoints/{experiment}/{dataset}/checkpoint-{N}.
+    Falls back to the last path component if the checkpoint pattern is not found.
+    """
+    parts = os.path.normpath(os.path.abspath(adapter_path)).split(os.sep)
+    for i, part in enumerate(parts):
+        if part.startswith("checkpoint-"):
+            ckpt_num = part[len("checkpoint-"):]
+            dataset_name = parts[i - 1] if i > 0 else "unknown"
+            return f"{dataset_name}@{ckpt_num}"
+    return os.path.basename(adapter_path.rstrip(os.sep))
 
-    Reuses an existing merged checkpoint if <merged_dir>/config.json exists.
+
+def get_merged_path(lora_paths, config):
+    """
+    Compute (without merging) the directory where merged adapter(s) will be saved.
+
+    Path scheme:
+        save_folder/checkpoints/{experiment_name}/merged_{dataset1}@{ckpt1}_{dataset2}@{ckpt2}
 
     Args:
-        model_name_or_path: Single adapter path (str) or list of adapter paths.
-        config: Dict with model_id, optional lora_merge_combination_type,
-                lora_merge_density, lora_merge_weights.
+        lora_paths: Single adapter path (str) or list of adapter paths.
+        config: Dict with at least 'experiment_name'.
 
     Returns:
-        Path to merged checkpoint (str), or original input if not a LoRA adapter.
+        Absolute path (str) of the expected merged checkpoint directory.
     """
-    if isinstance(model_name_or_path, (list, tuple)):
-        adapter_paths = [os.path.abspath(os.path.expanduser(p)) for p in model_name_or_path]
+    if isinstance(lora_paths, str):
+        lora_paths = [lora_paths]
+    adapter_paths = [os.path.abspath(os.path.expanduser(p)) for p in lora_paths]
+
+    experiment_name = config.get("experiment_name", "experiment")
+    base_dir = os.path.abspath(os.path.join("save_folder", "checkpoints", experiment_name))
+    tags = "_".join(_extract_lora_tag(p) for p in adapter_paths)
+    tags = config.get('lora_merge_combination_type', 'avg') + '_' + tags
+    return os.path.join(base_dir, f"merged/{tags}")
+
+
+def resolve_lora_to_merged_path(lora_paths, config):
+    """
+    Merge one or more LoRA adapters into a single checkpoint and return its path.
+
+    - Single adapter: merges with base model via merge_and_unload().
+    - Multiple adapters: combines with PEFT add_weighted_adapter (TIES / DARE-TIES)
+      then merges with base model.
+    - Non-adapter path: returned as-is.
+
+    Merged checkpoint is saved to:
+        save_folder/checkpoints/{experiment_name}/merged_{dataset}@{ckpt}[_...]
+
+    Reuses an existing checkpoint if <merged_dir>/config.json already exists.
+
+    Args:
+        lora_paths: Single adapter path (str) or list of adapter paths.
+        config: Dict with model_id, experiment_name, and optional
+                lora_merge_combination_type, lora_merge_density, lora_merge_weights.
+
+    Returns:
+        Path to the merged checkpoint (str), or original input if not a LoRA adapter.
+    """
+    if isinstance(lora_paths, str):
+        adapter_paths = [os.path.abspath(os.path.expanduser(lora_paths))]
+        is_single = True
     else:
-        adapter_paths = [os.path.abspath(os.path.expanduser(model_name_or_path))]
+        adapter_paths = [os.path.abspath(os.path.expanduser(p)) for p in lora_paths]
+        is_single = len(adapter_paths) == 1
 
     first_path = adapter_paths[0]
     first_adapter_config = os.path.join(first_path, "adapter_config.json")
     if not os.path.isdir(first_path) or not os.path.isfile(first_adapter_config):
-        return model_name_or_path
+        return lora_paths
 
     with open(first_adapter_config, encoding="utf-8") as f:
         adapter_cfg = json.load(f)
 
     base_model_id = config.get("model_id") or adapter_cfg.get("base_model_name_or_path")
     if not base_model_id:
-        return model_name_or_path
+        return lora_paths
 
     combination_type = config.get("lora_merge_combination_type", "ties")
     density = config.get("lora_merge_density", 0.2)
     weights = config.get("lora_merge_weights")
 
-    is_single = len(adapter_paths) == 1 and not isinstance(model_name_or_path, (list, tuple))
-    merged_dir = (
-        first_path.rstrip(os.sep) + "-merged"
-        if is_single
-        else first_path.rstrip(os.sep) + f"-merged-{combination_type}"
-    )
+    merged_dir = get_merged_path(lora_paths, config)
 
     if os.path.isdir(merged_dir) and os.path.isfile(os.path.join(merged_dir, "config.json")):
+        print(f"Reusing existing merged checkpoint: {merged_dir}")
         return merged_dir
 
+    os.makedirs(merged_dir, exist_ok=True)
     print(f"Merging LoRA adapter(s) {adapter_paths} with base {base_model_id} -> {merged_dir}")
+
     base_model = AutoModelForImageTextToText.from_pretrained(
         base_model_id,
         torch_dtype=torch.bfloat16,
@@ -84,7 +191,6 @@ def resolve_lora_to_merged_path(model_name_or_path, config):
             name = f"adapter_{idx}"
             peft_model.load_adapter(apath, adapter_name=name)
             adapter_names.append(name)
-
         if weights is None:
             weights = [1.0] * len(adapter_names)
         elif len(weights) != len(adapter_names):
@@ -96,12 +202,54 @@ def resolve_lora_to_merged_path(model_name_or_path, config):
             combination_type=combination_type, density=density,
         )
         peft_model.set_adapter(merged_adapter_name)
-        peft_model.save_pretrained(first_path.rstrip(os.sep) + f"-adapter-{merged_adapter_name}")
 
     merged_model = peft_model.merge_and_unload()
     merged_model.save_pretrained(merged_dir)
+    _remap_checkpoint_keys(merged_dir)
     processor = AutoProcessor.from_pretrained(base_model_id, trust_remote_code=True)
     processor.save_pretrained(merged_dir)
+
+    # Remove tokenizer_class if set to a backend-specific value (e.g. "TokenizersBackend")
+    # that may not exist in inference environments (vLLM / other transformers builds).
+    tok_cfg_path = os.path.join(merged_dir, "tokenizer_config.json")
+    if os.path.isfile(tok_cfg_path):
+        with open(tok_cfg_path, encoding="utf-8") as f:
+            tok_cfg = json.load(f)
+        if tok_cfg.pop("tokenizer_class", None) is not None:
+            with open(tok_cfg_path, "w", encoding="utf-8") as f:
+                json.dump(tok_cfg, f, indent=2, ensure_ascii=False)
+
     del base_model, peft_model, merged_model
     torch.cuda.empty_cache()
+    print(f"Saved merged model: {merged_dir}")
     return merged_dir
+
+def get_lora_request(lora_path):
+    """
+    Build a vLLM LoRARequest for a single LoRA adapter.
+
+    Multiple adapters are not supported for native vLLM LoRA inference;
+    pass a single adapter path (str).
+
+    Args:
+        lora_path: Path to the LoRA adapter directory (str or single-element list).
+
+    Returns:
+        LoRARequest, or None if lora_path is not a valid adapter directory.
+    """
+    from vllm.lora.request import LoRARequest
+    if isinstance(lora_path, (list, tuple)):
+        if len(lora_path) > 1:
+            raise ValueError(
+                "vLLM native LoRA inference supports only a single adapter. "
+                "Got multiple paths: {}".format(lora_path)
+            )
+        lora_path = lora_path[0]
+
+    lora_path = os.path.abspath(os.path.expanduser(lora_path))
+    adapter_config_path = os.path.join(lora_path, "adapter_config.json")
+    if not os.path.isdir(lora_path) or not os.path.isfile(adapter_config_path):
+        return None
+
+    adapter_name = os.path.basename(lora_path.rstrip(os.sep))
+    return LoRARequest(adapter_name, 1, lora_path)

@@ -1,3 +1,8 @@
+# Experiment
+# =============================================================================
+experiment_name: 'experiment_A'
+dataset_name: "WhiteMatterHyperintensity"
+
 # =============================================================================
 # Model
 # =============================================================================
@@ -24,7 +29,6 @@ train_vision_merger: False
 # =============================================================================
 # Dataset
 # =============================================================================
-dataset_name: "Hemorrhage"
 train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_train.json"
 test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
 val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_val.json"
@@ -78,7 +82,7 @@ save_only_model: False
 logging_steps: 1
 log_save_platform: "wandb"
 wandb_project: "dynamic_route"
-wandb_run_name: "experiment_A"
+wandb_run_name: "${dataset_name}_${experiment_name}"
 
 # Resume from checkpoint (uncomment to use)
 # resume_from_checkpoint: "${save_dir}/checkpoint-100/"
@@ -86,7 +90,6 @@ wandb_run_name: "experiment_A"
 # =============================================================================
 # Paths  (${dataset_name} is substituted automatically)
 # =============================================================================
-experiment_name: 'experiment_A'
 save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/"
 logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/"
 result_dir:      "results/${experiment_name}/${dataset_name}/"
