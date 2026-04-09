@@ -18,6 +18,7 @@ from torch.utils.data import Dataset, Subset, WeightedRandomSampler
 from transformers import Trainer, TrainingArguments
 from transformers.integrations import WandbCallback
 
+from lib.lora_reg import get_lora_reg_loss, patch_lora_layers
 from lib.model import load_model
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 from utils.io import (
@@ -313,6 +314,7 @@ def trainer_loader(
             self._eval_labels: list = []
             self._eval_qtypes: list = []
             self._eval_qtype_ids: list = []
+            self._last_reg_loss: float | None = None
 
         def get_train_dataloader(self):
             if self._sampler is None:
@@ -330,6 +332,10 @@ def trainer_loader(
         def log(self, logs, *args, **kwargs):
             """Augment eval logs with QA metrics and print a readable summary."""
             is_main = (not self.args.local_rank or self.args.local_rank in (-1, 0))
+
+            if "loss" in logs and self._last_reg_loss is not None:
+                logs["lora_reg_loss"] = self._last_reg_loss
+                self._last_reg_loss = None
 
             if "eval_loss" in logs and is_main:
                 eval_loss = logs["eval_loss"]
@@ -372,6 +378,12 @@ def trainer_loader(
             try:
                 outputs = model(**inputs)
                 loss = outputs.loss
+                lora_reg_lambda = config.get("lora_reg_lambda", 0.0)
+                if lora_reg_lambda > 0 and model.training:
+                    reg = get_lora_reg_loss(model)
+                    if reg is not None:
+                        # loss = loss + lora_reg_lambda * reg
+                        self._last_reg_loss = reg.detach().item()
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
                 seq_len = inputs["input_ids"].shape[-1]
@@ -486,6 +498,8 @@ def trainer_loader(
 
     if config.get("use_lora", False):
         model.enable_input_require_grads()
+        if config.get("lora_reg_lambda", 0.0) > 0:
+            patch_lora_layers(model, config.get("lora_reg_x_bar_path", "dataset/x_bar.pt"))
 
     return QATrainer(
         model=model,

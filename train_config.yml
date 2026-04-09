@@ -1,7 +1,7 @@
 # Experiment
 # =============================================================================
 experiment_name: 'experiment_A'
-dataset_name: "WhiteMatterHyperintensity"
+dataset_name: "Hemorrhage"
 
 # =============================================================================
 # Model
@@ -16,6 +16,8 @@ lora_r: 64
 lora_alpha: 128
 lora_dropout: 0.05
 lora_target_modules: ["visual.blocks.22.attn.qkv", "visual.blocks.23.attn.qkv"]
+lora_reg_lambda: 0.01         # cosine-divergence regularization weight (0.0 to disable)
+lora_reg_x_bar_path: "dataset/x_bar.pt"  # path to store fixed probe vector
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
