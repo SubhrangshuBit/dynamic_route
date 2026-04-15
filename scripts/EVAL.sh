@@ -1,14 +1,14 @@
 #!/bin/bash -l
 #-S /bin/bash
 #$ -P vkolagrp
-#$ -pe omp 16
+#$ -pe omp 8
 #$ -m bea
-#$ -l gpus=2
+#$ -l gpus=1
 #$ -l gpu_memory=48G
 #$ -N eval_experiment_A
 #$ -l h_rt=12:00:00
-#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
-#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
+#$ -o logs/experiment_B/$JOB_NAME.$JOB_ID.out
+#$ -e logs/experiment_B/$JOB_NAME.$JOB_ID.err
 
 # Access the current working directory
 cd /projectnb/vkolagrp/sbit/dynamic_route

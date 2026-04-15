@@ -1,10 +1,13 @@
 # coding=utf-8
 """Vision-language model loading with optional LoRA and vision component unfreezing."""
 
+import random
 import warnings
 
 import torch
 from transformers import AutoModelForImageTextToText, AutoProcessor
+
+from utils.io import print_lora_eval_config
 
 
 # =============================================================================
@@ -29,6 +32,103 @@ def _setup_warnings():
 
 
 _setup_warnings()
+
+
+# =============================================================================
+# LoRA target module resolution
+# =============================================================================
+
+def _expand_lora_targets(model, patterns: list) -> list:
+    """
+    Resolve target module patterns against the model's named modules.
+
+    Patterns containing '*' are treated as glob wildcards where '*' matches
+    exactly one dot-separated path segment (e.g. "visual.blocks.*.attn.qkv"
+    expands to "visual.blocks.0.attn.qkv", "visual.blocks.1.attn.qkv", ...).
+    Concrete names without '*' are passed through unchanged.
+
+    Returns a deduplicated list of module name suffixes ready for LoraConfig.
+    """
+    import re
+
+    all_names = [name for name, _ in model.named_modules() if name]
+    resolved = []
+
+    for pattern in patterns:
+        if '*' not in pattern:
+            resolved.append(pattern)
+            continue
+
+        # '*' → match any single non-dot segment; anchor to name boundary
+        regex_body = re.escape(pattern).replace(r'\*', '[^.]+')
+        regex = re.compile(r'(?:(?<=\.)|^)' + regex_body + r'$')
+
+        matched = [name for name in all_names if regex.search(name)]
+        if matched:
+            resolved.extend(matched)
+        else:
+            print(f"[LoRA] WARNING: no modules matched pattern '{pattern}' — keeping as-is")
+            resolved.append(pattern)
+
+    # Deduplicate while preserving order
+    seen = set()
+    deduped = []
+    for name in resolved:
+        if name not in seen:
+            seen.add(name)
+            deduped.append(name)
+
+    print(f"[LoRA] Resolved {len(deduped)} target modules from {len(patterns)} patterns")
+    return deduped
+
+
+# =============================================================================
+# Top-k layer selection
+# =============================================================================
+
+_TOP_K_ALGORITHMS = ("all", "random")
+
+
+def _select_top_k_modules(modules: list, top_k: int | None, algo: str) -> list:
+    """
+    Select up to *top_k* target modules from *modules* using *algo*.
+
+    Args:
+        modules: Fully-resolved list of module name strings.
+        top_k:   Maximum number of modules to keep.  ``None`` (or a value
+                 >= len(modules)) means keep all.
+        algo:    Selection algorithm.  One of:
+                   ``"all"``    - return all modules unchanged (default).
+                   ``"random"`` - draw *top_k* modules without replacement,
+                                  using a fixed seed for reproducibility.
+
+    Returns:
+        A (possibly shorter) deduplicated list of module names.
+    """
+    if algo not in _TOP_K_ALGORITHMS:
+        raise ValueError(
+            f"[LoRA] Unknown top_k_algo '{algo}'. "
+            f"Valid options: {_TOP_K_ALGORITHMS}"
+        )
+
+    if algo == "all" or top_k is None or top_k >= len(modules):
+        if algo != "all" and top_k is not None:
+            print(
+                f"[LoRA] top_k={top_k} >= total modules ({len(modules)}); "
+                "keeping all."
+            )
+        return modules
+
+    if algo == "random":
+        selected = random.sample(modules, top_k)
+        # Preserve the original relative ordering for determinism in printing.
+        order = {m: i for i, m in enumerate(modules)}
+        selected = sorted(selected, key=lambda m: order[m])
+        print(f"[LoRA] top_k={top_k}, algo=random → selected {len(selected)} modules")
+        return selected
+
+    # Unreachable given the guard above, but keeps the function explicit.
+    return modules
 
 
 # =============================================================================
@@ -96,14 +196,33 @@ def load_model(config: dict):
     if config.get("use_lora", False):
         import deepspeed
         from peft import LoraConfig, get_peft_model
-        peft_config = LoraConfig(
-            r=config.get("lora_r", 64),
-            lora_alpha=config.get("lora_alpha", 128),
+
+        raw_targets = config.get("lora_target_modules", ["q_proj", "v_proj", "k_proj", "o_proj"])
+        target_modules = _expand_lora_targets(model, raw_targets)
+        target_modules = _select_top_k_modules(
+            target_modules,
+            top_k=config.get("lora_top_k", None),
+            algo=config.get("lora_top_k_algo", "all"),
+        )
+
+        print_lora_eval_config(config, target_modules)
+
+        peft_kwargs = dict(
+            r=config.get("lora_r", 8),
+            lora_alpha=config.get("lora_alpha", 16),
             lora_dropout=config.get("lora_dropout", 0.05),
-            target_modules=config.get("lora_target_modules", ["q_proj", "v_proj", "k_proj", "o_proj"]),
+            target_modules=target_modules,
             bias="none",
             task_type="CAUSAL_LM",
         )
+        # Per-layer rank/alpha overrides (PEFT ≥ 0.7): e.g. give LM layers a
+        # higher rank than vision encoder layers without separate configs.
+        if config.get("lora_rank_pattern"):
+            peft_kwargs["rank_pattern"] = config["lora_rank_pattern"]
+        if config.get("lora_alpha_pattern"):
+            peft_kwargs["alpha_pattern"] = config["lora_alpha_pattern"]
+
+        peft_config = LoraConfig(**peft_kwargs)
         with deepspeed.zero.GatheredParameters(list(model.parameters()), modifier_rank=0):
             model = get_peft_model(model, peft_config)
         model.print_trainable_parameters()

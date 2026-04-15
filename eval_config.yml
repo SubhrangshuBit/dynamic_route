@@ -1,7 +1,8 @@
 # Experiment
 # =============================================================================
-experiment_name: 'experiment_A'
-dataset_name: "FrontalAtrophy"
+seed: 42
+dataset_name: "Hemorrhage"
+experiment_name: 'experiment_B'
 
 # =============================================================================
 # Model
@@ -12,20 +13,11 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-lora_r: 64
-lora_alpha: 128
-lora_dropout: 0.05
-lora_target_modules: ["visual.blocks.22.attn.qkv", "visual.blocks.23.attn.qkv"]
-lora_path: ['save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-300']
+lora_path: ['save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-100']
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
 train_vision_merger: False
-
-# Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
-# lora_merge_density: 0.2
-# lora_merge_weights: [1.0, 1.0]
-# lora_merge_combination_type: "ties"
 
 # =============================================================================
 # Dataset
@@ -45,7 +37,7 @@ n_splits: 3
 # MRI Configuration
 # =============================================================================
 img_size: 128            # Frame resolution (pixels)
-num_slice: 64           # Max slices selected per volume
+num_slice: 32            # Max slices selected per volume
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # =============================================================================
@@ -99,5 +91,5 @@ video_folder:    "vllm_cache/${dataset_name}/"
 # =============================================================================
 # HuggingFace tokens (replace with your own or use environment variables)
 # =============================================================================
-hf_read_token: ""   # Set HF_TOKEN env var or paste your read token here
-hf_write_token: ""  # Optional: for pushing models to HuggingFace Hub
+hf_read_token: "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"   # Set HF_TOKEN env var or paste your read token here
+hf_write_token: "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"  # Optional: for pushing models to HuggingFace Hub

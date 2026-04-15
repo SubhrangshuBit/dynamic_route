@@ -5,16 +5,16 @@
 #$ -m bea
 #$ -l gpus=2
 #$ -l gpu_memory=48G
-#$ -N eval_experiment_A
+#$ -N eval_experiment_B
 #$ -l h_rt=12:00:00
-#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
-#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
+#$ -o logs/experiment_B/$JOB_NAME.$JOB_ID.out
+#$ -e logs/experiment_B/$JOB_NAME.$JOB_ID.err
 
 # Access the current working directory
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # Job script logs
-mkdir -p logs/experiment_A
+mkdir -p logs/experiment_B
 
 # Activate the environment
 module load cuda/12.8

@@ -1,7 +1,8 @@
 # Experiment
 # =============================================================================
-experiment_name: 'experiment_A'
-dataset_name: "WhiteMatterHyperintensity"
+experiment_name: 'experiment_B'
+seed: 42
+dataset_name: "FrontalAtrophy"
 
 # =============================================================================
 # Model
@@ -12,10 +13,56 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-lora_r: 64
-lora_alpha: 128
+
+# Default rank/alpha (used for vision encoder blocks)
+lora_r: 8
+lora_alpha: 16
 lora_dropout: 0.05
-lora_target_modules: ["visual.blocks.22.attn.qkv", "visual.blocks.23.attn.qkv"]
+
+# Per-module rank/alpha overrides (PEFT ≥ 0.7, keys are regex patterns)
+# Patterns are matched in order; the first match wins.
+lora_rank_pattern:
+  # Vision encoder attention (qkv fused)
+  '.*visual\.blocks\..*\.attn\.qkv.*': 8
+  # Vision-language merger MLP
+  '.*visual_merger\.mlp\..*': 8
+  # LM self-attention projections (full_attention layers only; nested under model.language_model)
+  '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
+lora_alpha_pattern:
+  # Vision encoder attention
+  '.*visual\.blocks\..*\.attn\.qkv.*': 16
+  # Vision-language merger MLP
+  '.*visual_merger\.mlp\..*': 16
+  # LM self-attention projections (full_attention layers only; nested under model.language_model)
+  '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
+
+# Top-k layer selection for LoRA adapters
+# lora_top_k_algo: algorithm to choose which layers receive adapters.
+#   "all"    – apply LoRA to every resolved target module (default).
+#   "random" – randomly sample lora_top_k modules without replacement.
+# lora_top_k: number of modules to keep; ignored when algo is "all".
+#   Omit (or set to null) to keep all modules regardless of algo.
+lora_top_k_algo: "all"
+# lora_top_k: null
+
+lora_target_modules:
+  # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
+  # '*' is expanded against the model's named modules at runtime.
+  - "visual.blocks.*.attn.qkv"
+
+  # Stage 2 — vision-language connector (PatchMerger MLP linear layers).
+  # For Qwen2.5-VL: visual_merger.mlp.0 / .2 (Linear; .1 is GELU, skip).
+  # Adjust if your variant uses different names (check with model.named_modules()).
+  - "visual_merger.mlp.0"
+  - "visual_merger.mlp.2"
+
+  # Stage 2 — LM full-attention layers only (every 4th layer: 3,7,11,15,19,23,27,31).
+  # Qwen3.5-4B is hybrid: linear_attention layers use GatedDeltaNet (no q/k/v/o_proj);
+  # only full_attention layers have self_attn. Path is model.language_model.layers.*.
+  - "model.language_model.layers.*.self_attn.q_proj"
+  - "model.language_model.layers.*.self_attn.k_proj"
+  - "model.language_model.layers.*.self_attn.v_proj"
+  - "model.language_model.layers.*.self_attn.o_proj"
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
@@ -98,5 +145,5 @@ video_folder:    "vllm_cache/${dataset_name}/"
 # =============================================================================
 # HuggingFace tokens (replace with your own or use environment variables)
 # =============================================================================
-hf_read_token: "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"   # Set HF_TOKEN env var or paste your read token here
-hf_write_token: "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"  # Optional: for pushing models to HuggingFace Hub
+hf_read_token: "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"   # Set HF_TOKEN env var or paste your read token here
+hf_write_token: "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"  # Optional: for pushing models to HuggingFace Hub

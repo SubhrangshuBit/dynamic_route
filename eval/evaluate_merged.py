@@ -30,11 +30,12 @@ from datetime import datetime
 from logging import INFO, basicConfig
 
 import torch
+from huggingface_hub import login as hf_login
 from vllm import LLM, SamplingParams
 
 from lib.dataset import RadiologyDataset
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
-from utils.io import load_config, CustomStream, pretty_print_qa
+from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything
 from utils.video import images_to_video, select_slices
 from utils.text import extract_answer, extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics
@@ -509,9 +510,16 @@ if __name__ == "__main__":
     parser.add_argument("--video_folder",       type=str, default=None)
     parser.add_argument("--ablation_samples",   type=int, default=256,
                         help="Number of samples for video-ablation (0 to disable).")
+    parser.add_argument("--hf_token",           type=str, default=None,
+                        help="HuggingFace read token (overrides config hf_read_token).")
     args = parser.parse_args()
 
     config = load_config(args.config) if os.path.isfile(args.config) else {}
+    seed_everything(config.get("seed", 42))
+
+    hf_token = args.hf_token or config.get("hf_read_token") or os.environ.get("HF_TOKEN")
+    if hf_token:
+        hf_login(token=hf_token)
 
     args.model_name     = args.model_name     or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
     args.dataset_name   = args.dataset_name   or config.get("dataset_name", "Hemorrhage")

@@ -249,7 +249,7 @@ def get_lora_request(lora_path):
     lora_path = os.path.abspath(os.path.expanduser(lora_path))
     adapter_config_path = os.path.join(lora_path, "adapter_config.json")
     if not os.path.isdir(lora_path) or not os.path.isfile(adapter_config_path):
-        return None
+        raise ValueError(f"Cannot find LoRA path as defined...{lora_path}")
 
     adapter_name = os.path.basename(lora_path.rstrip(os.sep))
     return LoRARequest(adapter_name, 1, lora_path)

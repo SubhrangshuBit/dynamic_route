@@ -12,7 +12,7 @@ from datetime import datetime
 
 from lib.model import load_model
 from lib.trainer import trainer_loader, kfold_trainer_loader
-from utils.io import CustomStream, load_config, load_dataset
+from utils.io import CustomStream, load_config, load_dataset, seed_everything
 
 
 def main(config):
@@ -68,6 +68,7 @@ def main(config):
 
 if __name__ == "__main__":
     config = load_config(file_name="train_config.yml")
+    seed_everything(config.get("seed", 42))
     dataset_name = config.get("dataset_name")
 
     import wandb
