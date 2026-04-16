@@ -12,8 +12,6 @@ Pipeline:
   2. Each rank builds prompts via build_video_content (same as trainer.py)
      and runs model.generate() independently.
   3. After all batches, results are gathered to rank-0 for metrics and saving.
-  4. Video-ablation runs the same way: each rank processes its ablation subset,
-     results are gathered and summarised by rank-0.
 """
 
 import math
@@ -23,7 +21,6 @@ import json
 import shutil
 import warnings
 import argparse
-from collections import defaultdict
 from datetime import datetime
 from logging import INFO, basicConfig
 
@@ -86,7 +83,7 @@ def load_model_and_processor(args, accelerator):
                 adapter_names.append(name)
             weights = [1.0] * len(adapter_names)
             model.add_weighted_adapter(
-                adapter_names, weights, "merged_adapter", combination_type="ties"
+                adapter_names, weights, "merged_adapter", combination_type="linear"
             )
             model.set_adapter("merged_adapter")
 
@@ -168,24 +165,6 @@ def build_prompts_for_batch(batch, args, video_folder):
     return prompts, video_paths_per_sample, video_metadata_per_sample, batch_video_dirs
 
 
-def strip_videos_from_prompts(prompts):
-    """Remove {"type": "video"} placeholders for the text-only ablation pass."""
-    text_only = []
-    for conv in prompts:
-        stripped = []
-        for msg in conv:
-            content = msg.get("content")
-            if isinstance(content, list):
-                stripped.append({
-                    **msg,
-                    "content": [item for item in content if item.get("type") != "video"],
-                })
-            else:
-                stripped.append(msg)
-        text_only.append(stripped)
-    return text_only
-
-
 # =============================================================================
 # Inference
 # =============================================================================
@@ -231,8 +210,11 @@ def run_batch_inference(model, processor, prompts, video_paths_per_sample,
 
         proc_kwargs = dict(text=[text], return_tensors="pt", do_sample_frames=False)
         if video_paths:
-            proc_kwargs["videos"] = [video_paths]
-            proc_kwargs["video_metadata"] = [video_metadata]
+            valid = [(p, m) for p, m in zip(video_paths, video_metadata) if p]
+            if valid:
+                valid_paths, valid_meta = zip(*valid)
+                proc_kwargs["videos"] = [list(valid_paths)]
+                proc_kwargs["video_metadata"] = [list(valid_meta)]
 
         inputs = processor(**proc_kwargs).to(device)
 
@@ -244,73 +226,6 @@ def run_batch_inference(model, processor, prompts, video_paths_per_sample,
         outputs.append(decoded)
 
     return outputs
-
-
-# =============================================================================
-# Video ablation
-# =============================================================================
-
-def run_video_ablation(model, processor, prompts, video_paths_per_sample,
-                       video_metadata_per_sample, batch, generation_config,
-                       preds_with_video, save_dir, start_idx, accelerator):
-    """
-    Run a text-only inference pass and compare against full-modality predictions.
-
-    All ranks participate (each rank processes its own ablation subset).
-    Per-sample records are written to <save_dir>/ablation_results.jsonl by
-    rank-0 only after results are gathered.
-
-    Returns:
-        ablation_records (list[dict])  — this rank's local records only.
-    """
-    n = len(batch)
-    empty_paths    = [[] for _ in range(n)]
-    empty_metadata = [[] for _ in range(n)]
-
-    text_only_outputs = run_batch_inference(
-        model, processor,
-        strip_videos_from_prompts(prompts), empty_paths, empty_metadata,
-        generation_config, accelerator.device,
-    )
-
-    ablation_records = []
-    n_changed = n_correct_with = n_correct_without = 0
-
-    for sample, pred_with, response_text in zip(batch, preds_with_video, text_only_outputs):
-        ground_truth = sample["qa"]["Answer"]
-        pred_without = extract_answer_by_type(
-            completion=response_text,
-            question_type_id=sample["qa"].get("Question Type ID"),
-            question_type=sample["qa"].get("Question Type"),
-        ) or "unknown"
-
-        prediction_changed    = pred_with != pred_without
-        correct_with_video    = pred_with    == ground_truth
-        correct_without_video = pred_without == ground_truth
-
-        if prediction_changed:    n_changed += 1
-        if correct_with_video:    n_correct_with += 1
-        if correct_without_video: n_correct_without += 1
-
-        video_helps = correct_with_video and not correct_without_video
-        video_hurts = not correct_with_video and correct_without_video
-        ablation_records.append({
-            "id": sample["id"], "ground_truth": ground_truth,
-            "pred_with_video": pred_with, "pred_without_video": pred_without,
-            "prediction_changed": prediction_changed,
-            "correct_with_video": correct_with_video,
-            "correct_without_video": correct_without_video,
-            "video_helps": video_helps, "video_hurts": video_hurts,
-        })
-
-    # Per-rank summary (informational)
-    inv = (n - n_changed) / n if n > 0 else 0.0
-    accelerator.print(
-        f"[rank {accelerator.process_index}] ablation batch {start_idx}: "
-        f"n={n} unchanged={n - n_changed}/{n} ({inv:.1%}) "
-        f"acc_w={n_correct_with/n:.3f} acc_wo={n_correct_without/n:.3f}"
-    )
-    return ablation_records
 
 
 # =============================================================================
@@ -333,73 +248,6 @@ def save_all_results(all_results, save_dir):
     return path
 
 
-def save_ablation_summary(ablation_records, save_dir, accelerator):
-    """Aggregate gathered ablation records and write ablation_summary.json."""
-    if not ablation_records:
-        return
-    n = len(ablation_records)
-    n_changed         = sum(1 for r in ablation_records if r["prediction_changed"])
-    n_correct_with    = sum(1 for r in ablation_records if r["correct_with_video"])
-    n_correct_without = sum(1 for r in ablation_records if r["correct_without_video"])
-    n_helps           = sum(1 for r in ablation_records if r["video_helps"])
-    n_hurts           = sum(1 for r in ablation_records if r["video_hurts"])
-
-    per_class = defaultdict(lambda: {"n": 0, "changed": 0, "helps": 0, "hurts": 0})
-    for r in ablation_records:
-        gt = r["ground_truth"]
-        per_class[gt]["n"]       += 1
-        per_class[gt]["changed"] += int(r["prediction_changed"])
-        per_class[gt]["helps"]   += int(r["video_helps"])
-        per_class[gt]["hurts"]   += int(r["video_hurts"])
-
-    summary = {
-        "n_samples":             n,
-        "n_predictions_changed": n_changed,
-        "image_invariance_rate": round((n - n_changed) / n, 4),
-        "acc_with_video":        round(n_correct_with    / n, 4),
-        "acc_without_video":     round(n_correct_without / n, 4),
-        "acc_delta":             round((n_correct_with - n_correct_without) / n, 4),
-        "n_video_helps":         n_helps,
-        "n_video_hurts":         n_hurts,
-        "per_class": {
-            cls: {
-                "n": v["n"],
-                "changed": v["changed"],
-                "invariance_rate": round((v["n"] - v["changed"]) / v["n"], 4) if v["n"] else 0,
-                "video_helps": v["helps"],
-                "video_hurts": v["hurts"],
-            }
-            for cls, v in sorted(per_class.items())
-        },
-    }
-
-    accelerator.print(f"\n{'=' * 80}\nVIDEO ABLATION — FINAL SUMMARY\n{'=' * 80}")
-    accelerator.print(f"  Ablation samples:       {n}")
-    accelerator.print(f"  Unchanged predictions:  {n - n_changed}/{n} ({summary['image_invariance_rate']:.1%})")
-    accelerator.print(f"  Acc with video:         {summary['acc_with_video']:.4f}")
-    accelerator.print(f"  Acc without video:      {summary['acc_without_video']:.4f}")
-    accelerator.print(f"  Acc delta (with - w/o): {summary['acc_delta']:+.4f}")
-    accelerator.print(f"  Video helps / hurts:    {n_helps} / {n_hurts}")
-    if summary["image_invariance_rate"] > 0.9:
-        accelerator.print("\n  WARNING: >90% image invariance — model answering from text priors.")
-    elif summary["acc_delta"] <= 0:
-        accelerator.print("\n  WARNING: Videos not helping (acc_delta <= 0).")
-    accelerator.print("=" * 80)
-
-    os.makedirs(save_dir, exist_ok=True)
-    path = os.path.join(save_dir, "ablation_summary.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=4)
-
-    ablation_path = os.path.join(save_dir, "ablation_results.jsonl")
-    with open(ablation_path, "w", encoding="utf-8") as f:
-        for r in ablation_records:
-            f.write(json.dumps(r) + "\n")
-
-    accelerator.print(f"Saved ablation summary: {path}")
-    return summary
-
-
 def cleanup_video_dirs(dirs):
     for dpath in dirs:
         try:
@@ -420,9 +268,6 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     Dataset is split into contiguous chunks, one per rank. Each rank processes
     its chunk independently. After all batches, results are gathered to rank-0
     for final metrics and saving.
-
-    Ablation follows the same distribution: each rank processes its own subset
-    of ablation samples, then results are gathered.
     """
     total_samples = len(dataset)
     num_proc      = accelerator.num_processes
@@ -468,11 +313,6 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     local_question_type_ids, local_question_types = [], []
     local_results   = []
     all_video_dirs  = set()
-
-    # Ablation: each rank queues at most ablation_samples // num_proc samples
-    ablation_per_rank      = max(1, args.ablation_samples // num_proc)
-    ablation_remaining     = ablation_per_rank if args.ablation_samples > 0 else 0
-    local_ablation_queue   = []
 
     batch_size = 128   # per rank; effective global batch = batch_size * num_proc
 
@@ -543,18 +383,6 @@ def main(args, dataset, model, processor, video_folder, accelerator):
             f"acc={batch_metrics['accuracy']:.4f}  f1={batch_metrics['f1']:.4f}"
         )
 
-        if ablation_remaining > 0:
-            n_ablate = min(len(batch), ablation_remaining)
-            local_ablation_queue.append({
-                "prompts":        prompts[:n_ablate],
-                "video_paths":    vp[:n_ablate],
-                "video_metadata": vm[:n_ablate],
-                "batch":          batch[:n_ablate],
-                "preds":          batch_preds[:n_ablate],
-                "start_idx":      b_start,
-            })
-            ablation_remaining -= n_ablate
-
     # ── Gather results from all ranks ─────────────────────────────────────────
     accelerator.wait_for_everyone()
 
@@ -609,34 +437,6 @@ def main(args, dataset, model, processor, video_folder, accelerator):
             json.dump(qa_metrics_combined, f, ensure_ascii=False, indent=4, default=str)
         print(f"Saved QA metrics: {qa_path}")
 
-    # ── Video ablation ────────────────────────────────────────────────────────
-    if args.ablation_samples > 0 and local_ablation_queue:
-        accelerator.print(
-            f"[rank {rank}] ablation: "
-            f"{sum(len(e['batch']) for e in local_ablation_queue)} samples"
-        )
-        local_ablation_records = []
-        for entry in local_ablation_queue:
-            recs = run_video_ablation(
-                model=model, processor=processor,
-                prompts=entry["prompts"],
-                video_paths_per_sample=entry["video_paths"],
-                video_metadata_per_sample=entry["video_metadata"],
-                batch=entry["batch"],
-                generation_config=generation_config,
-                preds_with_video=entry["preds"],
-                save_dir=save_dir, start_idx=entry["start_idx"],
-                accelerator=accelerator,
-            )
-            local_ablation_records.extend(recs)
-
-        accelerator.wait_for_everyone()
-        all_ablation_gathered = gather_object(local_ablation_records)
-
-        if accelerator.is_main_process:
-            ablation_records = all_ablation_gathered  # already flat from gather_object
-            save_ablation_summary(ablation_records, save_dir, accelerator)
-
     # ── Cleanup ───────────────────────────────────────────────────────────────
     accelerator.wait_for_everyone()
     cleanup_video_dirs(all_video_dirs)
@@ -655,7 +455,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--config",           type=str,  default=None)
     parser.add_argument("--model_name",       type=str,  default=None)
-    parser.add_argument("--use_lora",         type=bool, default=False)
+    parser.add_argument("--use_lora",         type=str2bool, default=None)
     parser.add_argument("--lora_path",        type=str,  default=None)
     parser.add_argument("--dataset_name",     type=str,  default=None)
     parser.add_argument("--dataset_path",     type=str,  default=None)
@@ -665,8 +465,6 @@ if __name__ == "__main__":
     parser.add_argument("--result_dir",       type=str,  default=None)
     parser.add_argument("--save_dir",         type=str,  default=None)
     parser.add_argument("--video_folder",     type=str,  default=None)
-    parser.add_argument("--ablation_samples", type=int,  default=256,
-                        help="Total ablation samples across all ranks (0 to disable).")
     parser.add_argument("--hf_token",        type=str,  default=None,
                         help="HuggingFace read token (overrides config hf_read_token).")
     args = parser.parse_args()
@@ -682,7 +480,7 @@ if __name__ == "__main__":
         hf_login(token=hf_token)
 
     args.model_name   = args.model_name   or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
-    args.use_lora     = args.use_lora     or config.get("use_lora", False)
+    args.use_lora     = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
     lora_cfg = config.get("lora_path")
     if args.lora_path is None and lora_cfg is not None:
         dataset_name = config.get("dataset_name")
@@ -726,9 +524,9 @@ if __name__ == "__main__":
     # Logging: rank-0 only
     if accelerator.is_main_process:
         time = datetime.now()
-        log_dir  = os.path.join(args.logs_save_dir + "eval", time.strftime("%Y-%m-%d"))
+        log_dir  = os.path.join(args.logs_save_dir, "eval", time.strftime("%Y-%m-%d"))
         os.makedirs(log_dir, exist_ok=True)
-        log_path = os.path.join(log_dir, time.strftime("%H-%M-%S.log.txt"))
+        log_path = os.path.join(log_dir, time.strftime("%H-%M-%S.log"))
         basicConfig(filename=log_path, level=INFO, format="%(asctime)s - %(levelname)s - %(message)s")
         sys.stdout = CustomStream(log_path, sys.stdout)
 
@@ -743,10 +541,7 @@ if __name__ == "__main__":
     model, processor = load_model_and_processor(args, accelerator)
 
     dataset = RadiologyDataset(file_path=args.dataset_path)
-    accelerator.print(
-        f"Dataset: {len(dataset)} samples | "
-        f"Ablation: {args.ablation_samples} ({'disabled' if args.ablation_samples == 0 else 'enabled'})"
-    )
+    accelerator.print(f"Dataset: {len(dataset)} samples")
 
     main(args, dataset, model, processor, video_folder, accelerator)
 

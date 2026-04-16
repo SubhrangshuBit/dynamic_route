@@ -20,7 +20,7 @@ submit() {
     local logs_save_dir="save_folder/logs/${exp}/${ds}/"
     mkdir -p "$log_dir"
 
-    local lora_args=""
+    local lora_args="--use_lora False"
     if [ -n "$ckpt" ]; then
         lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${ckpt}"
     fi
@@ -69,37 +69,42 @@ accelerate launch \\
   --gpu_ids "\$CUDA_VISIBLE_DEVICES" \\
   --mixed_precision bf16 \\
   --deepspeed_config_file configs/ds_config_inference.json \\
-  eval/evaluate_hf.py \\
+  eval/evaluate.py \\
     --dataset_name  ${ds} \\
     --dataset_path  dataset/naccqa/${ds}/NACC_DATA_test.json \\
     --video_folder  vllm_cache/${ds}/ \\
     --result_dir    ${result_dir} \\
     --logs_save_dir ${logs_save_dir} \\
-    --ablation_samples 0 \\
     ${lora_args}
 EOF
 
     echo "Submitted: $job_name"
 }
 
+# == CUSTOM submit JOBS ========================================================
+submit "zero_shot" "WhiteMatterHyperintensity"
+# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-100"
+# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-300"
+# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-400"
+
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-#     submit "zero_shot" "$ds"
+    # submit "zero_shot" "$ds"
 # done
 
 # ── experiment_A ─────────────────────────────────────────────────────────────
-submit "experiment_A" "Hemorrhage"     "checkpoint-100"
-submit "experiment_A" "FrontalAtrophy" "checkpoint-100"
+# submit "experiment_A" "Hemorrhage"     "checkpoint-100"
+# submit "experiment_A" "FrontalAtrophy" "checkpoint-100"
 
-for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-    submit "experiment_A" "$ds" "checkpoint-200"
-    submit "experiment_A" "$ds" "checkpoint-300"
-done
+# for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
+#     submit "experiment_A" "$ds" "checkpoint-200"
+#     submit "experiment_A" "$ds" "checkpoint-300"
+# done
 
 # # ── experiment_B ─────────────────────────────────────────────────────────────
-for ckpt in checkpoint-100 checkpoint-200 checkpoint-300; do
-    for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-        submit "experiment_B" "$ds" "$ckpt"
-    done
-done
+# for ckpt in checkpoint-100 checkpoint-200 checkpoint-300; do
+#     for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
+#         submit "experiment_B" "$ds" "$ckpt"
+#     done
+# done
 

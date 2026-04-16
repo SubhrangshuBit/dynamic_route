@@ -87,7 +87,7 @@ if __name__ == "__main__":
     time = datetime.now()
     dir = os.path.join(logs_dir + "train", time.strftime("%Y-%m-%d"))
     os.makedirs(dir, exist_ok=True)
-    log_path = os.path.join(dir, time.strftime("%H-%M-%S.log.txt"))
+    log_path = os.path.join(dir, time.strftime("%H-%M-%S.log"))
 
     logging.basicConfig(
         filename=log_path,

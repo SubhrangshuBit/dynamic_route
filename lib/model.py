@@ -89,7 +89,7 @@ def _expand_lora_targets(model, patterns: list) -> list:
 _TOP_K_ALGORITHMS = ("all", "random")
 
 
-def _select_top_k_modules(modules: list, top_k: int | None, algo: str) -> list:
+def _select_top_k_modules(modules: list, top_k: int | None, algo: str, seed: int) -> list:
     """
     Select up to *top_k* target modules from *modules* using *algo*.
 
@@ -120,7 +120,7 @@ def _select_top_k_modules(modules: list, top_k: int | None, algo: str) -> list:
         return modules
 
     if algo == "random":
-        selected = random.sample(modules, top_k)
+        selected = random.Random(seed).sample(modules, top_k)
         # Preserve the original relative ordering for determinism in printing.
         order = {m: i for i, m in enumerate(modules)}
         selected = sorted(selected, key=lambda m: order[m])
@@ -203,6 +203,7 @@ def load_model(config: dict):
             target_modules,
             top_k=config.get("lora_top_k", None),
             algo=config.get("lora_top_k_algo", "all"),
+            seed=config.get("seed", 42)
         )
 
         print_lora_eval_config(config, target_modules)

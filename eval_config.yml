@@ -13,9 +13,12 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-lora_path: ['save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-100']
 
-# Optional: unfreeze vision components alongside LoRA
+lora_path: [
+  'save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-200'
+] # Multiple: Merges linearly with weights set to 1.0
+
+# DO NOT: unfreeze vision components alongside LoRA
 train_vision_encoder: False
 train_vision_merger: False
 

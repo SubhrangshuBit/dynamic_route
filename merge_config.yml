@@ -14,25 +14,21 @@ model_id: "Qwen/Qwen3.5-4B"
 # =============================================================================
 use_lora: True
 
-# Must match the rank/alpha/targets used when the adapters were trained.
-lora_r: 64
-lora_alpha: 128
-lora_dropout: 0.0
-
 lora_path: [
   'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-200',
   'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-200',
   'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/checkpoint-300',
 ]
 
-# Optional: unfreeze vision components alongside LoRA
-train_vision_encoder: False
-train_vision_merger: False
-
 # Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
 lora_merge_density: 0.2
 lora_merge_weights: [1.0, 1.0, 1.0]
 lora_merge_combination_type: "dare_ties"
+
+# DO NOT: unfreeze vision components alongside LoRA
+train_vision_encoder: False
+train_vision_merger: False
+
 
 # =============================================================================
 # Dataset

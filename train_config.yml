@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
-experiment_name: 'experiment_B'
 seed: 42
 dataset_name: "FrontalAtrophy"
+experiment_name: 'experiment_B'
 
 # =============================================================================
 # Model
@@ -67,11 +67,6 @@ lora_target_modules:
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
 train_vision_merger: False
-
-# Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
-# lora_merge_density: 0.2
-# lora_merge_weights: [1.0, 1.0]
-# lora_merge_combination_type: "ties"
 
 # =============================================================================
 # Dataset

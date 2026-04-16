@@ -6,9 +6,6 @@ NACC-style radiology QA evaluation with vLLM.
 Loads a RadiologyDataset, builds multimodal prompts (clinical context + MRI
 videos per modality), runs vLLM chat inference, extracts answers, and computes
 accuracy / precision / recall / F1. Results are saved per batch and aggregated.
-
-Includes a video-ablation pass: inference is run with and without MRI videos to
-detect whether the model uses visual features or answers from language priors.
 """
 
 import os
@@ -17,7 +14,6 @@ import json
 import shutil
 import warnings
 import argparse
-from collections import defaultdict
 from datetime import datetime
 from logging import INFO, basicConfig
 
@@ -27,7 +23,7 @@ from vllm import LLM, SamplingParams
 
 from lib.dataset import RadiologyDataset
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
-from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything
+from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything, str2bool
 from utils.video import images_to_video, select_slices
 from utils.text import extract_answer, extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics
@@ -114,24 +110,6 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
     return prompts, batch_video_dirs
 
 
-def strip_videos_from_prompts(prompts):
-    """Return prompts with all video_url items removed (for text-only ablation pass)."""
-    text_only_prompts = []
-    for conversation in prompts:
-        stripped = []
-        for message in conversation:
-            content = message.get("content")
-            if isinstance(content, list):
-                stripped.append({
-                    **message,
-                    "content": [item for item in content if item.get("type") != "video_url"],
-                })
-            else:
-                stripped.append(message)
-        text_only_prompts.append(stripped)
-    return text_only_prompts
-
-
 # =============================================================================
 # Inference
 # =============================================================================
@@ -146,80 +124,6 @@ def run_batch_inference(llm, prompts, sampling_params, lora_request=None):
         lora_request=lora_request,
         use_tqdm=True,
     )
-
-
-# =============================================================================
-# Video ablation
-# =============================================================================
-
-def run_video_ablation(llm, prompts, batch, sampling_params, preds_with_video, save_dir, start_idx, lora_request=None):
-    """
-    Run a text-only inference pass and compare against full-modality predictions.
-
-    Writes per-sample records to <save_dir>/ablation_results.jsonl.
-
-    A high image_invariance_rate (unchanged predictions without MRI) indicates
-    the model is answering from language priors rather than visual features.
-
-    Returns:
-        ablation_records (list[dict])
-    """
-    text_only_outputs = run_batch_inference(llm, strip_videos_from_prompts(prompts), sampling_params, lora_request=lora_request)
-
-    ablation_records = []
-    n_changed = n_correct_with = n_correct_without = 0
-
-    print(f"\n{'=' * 80}\nVIDEO ABLATION — batch starting at idx {start_idx}")
-    print(f"{'ID':<20} {'GT':<4} {'w/ video':<10} {'w/o video':<12} {'changed?':<10} {'video helps?'}")
-    print("-" * 80)
-
-    os.makedirs(save_dir, exist_ok=True)
-    ablation_path = os.path.join(save_dir, "ablation_results.jsonl")
-
-    for sample, pred_with, text_output in zip(batch, preds_with_video, text_only_outputs):
-        ground_truth = sample["qa"]["Answer"]
-        pred_without = extract_answer_by_type(
-            completion=text_output.outputs[0].text,
-            question_type_id=sample["qa"].get("Question Type ID"),
-            question_type=sample["qa"].get("Question Type"),
-        ) or "unknown"
-
-        prediction_changed    = pred_with != pred_without
-        correct_with_video    = pred_with    == ground_truth
-        correct_without_video = pred_without == ground_truth
-
-        if prediction_changed:    n_changed += 1
-        if correct_with_video:    n_correct_with += 1
-        if correct_without_video: n_correct_without += 1
-
-        video_helps = correct_with_video and not correct_without_video
-        video_hurts = not correct_with_video and correct_without_video
-        flag = ("✓ HELPS" if video_helps else "✗ HURTS" if video_hurts else "~ changed" if prediction_changed else "")
-
-        print(
-            f"{str(sample['id']):<20} {ground_truth:<4} {pred_with:<10} "
-            f"{pred_without:<12} {'YES' if prediction_changed else 'no':<10} {flag}"
-        )
-        record = {
-            "id": sample["id"], "ground_truth": ground_truth,
-            "pred_with_video": pred_with, "pred_without_video": pred_without,
-            "prediction_changed": prediction_changed,
-            "correct_with_video": correct_with_video, "correct_without_video": correct_without_video,
-            "video_helps": video_helps, "video_hurts": video_hurts,
-        }
-        ablation_records.append(record)
-        with open(ablation_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
-
-    n = len(batch)
-    invariance = (n - n_changed) / n if n > 0 else 0.0
-    print("-" * 80)
-    print(f"  Samples: {n}  |  Unchanged: {n - n_changed}/{n} ({invariance:.1%})")
-    print(f"  Acc w/ video: {n_correct_with/n:.4f}  |  w/o video: {n_correct_without/n:.4f}")
-    if invariance > 0.9:
-        print("\n  WARNING: HIGH IMAGE INVARIANCE — model may be answering from text priors.")
-    print("=" * 80)
-    return ablation_records
 
 
 # =============================================================================
@@ -244,67 +148,6 @@ def save_all_results(all_results, save_dir):
     return path
 
 
-def save_ablation_summary(ablation_records, save_dir):
-    """Aggregate ablation records and write ablation_summary.json."""
-    if not ablation_records:
-        return
-    n = len(ablation_records)
-    n_changed         = sum(1 for r in ablation_records if r["prediction_changed"])
-    n_correct_with    = sum(1 for r in ablation_records if r["correct_with_video"])
-    n_correct_without = sum(1 for r in ablation_records if r["correct_without_video"])
-    n_helps           = sum(1 for r in ablation_records if r["video_helps"])
-    n_hurts           = sum(1 for r in ablation_records if r["video_hurts"])
-
-    per_class = defaultdict(lambda: {"n": 0, "changed": 0, "helps": 0, "hurts": 0})
-    for r in ablation_records:
-        gt = r["ground_truth"]
-        per_class[gt]["n"]       += 1
-        per_class[gt]["changed"] += int(r["prediction_changed"])
-        per_class[gt]["helps"]   += int(r["video_helps"])
-        per_class[gt]["hurts"]   += int(r["video_hurts"])
-
-    summary = {
-        "n_samples":             n,
-        "n_predictions_changed": n_changed,
-        "image_invariance_rate": round((n - n_changed) / n, 4),
-        "acc_with_video":        round(n_correct_with    / n, 4),
-        "acc_without_video":     round(n_correct_without / n, 4),
-        "acc_delta":             round((n_correct_with - n_correct_without) / n, 4),
-        "n_video_helps":         n_helps,
-        "n_video_hurts":         n_hurts,
-        "per_class": {
-            cls: {
-                "n": v["n"],
-                "changed": v["changed"],
-                "invariance_rate": round((v["n"] - v["changed"]) / v["n"], 4) if v["n"] else 0,
-                "video_helps": v["helps"],
-                "video_hurts": v["hurts"],
-            }
-            for cls, v in sorted(per_class.items())
-        },
-    }
-
-    print(f"\n{'=' * 80}\nVIDEO ABLATION — FINAL SUMMARY\n{'=' * 80}")
-    print(f"  Ablation samples:       {n}")
-    print(f"  Unchanged predictions:  {n - n_changed}/{n} ({summary['image_invariance_rate']:.1%})")
-    print(f"  Acc with video:         {summary['acc_with_video']:.4f}")
-    print(f"  Acc without video:      {summary['acc_without_video']:.4f}")
-    print(f"  Acc delta (with - w/o): {summary['acc_delta']:+.4f}")
-    print(f"  Video helps / hurts:    {n_helps} / {n_hurts}")
-    if summary["image_invariance_rate"] > 0.9:
-        print("\n  WARNING: >90% image invariance — model answering from text priors.")
-    elif summary["acc_delta"] <= 0:
-        print("\n  WARNING: Videos not helping (acc_delta <= 0).")
-    print("=" * 80)
-
-    os.makedirs(save_dir, exist_ok=True)
-    path = os.path.join(save_dir, "ablation_summary.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=4)
-    print(f"Saved ablation summary: {path}")
-    return summary
-
-
 def cleanup_video_dirs(dirs):
     """Remove temporary video directories."""
     for dpath in dirs:
@@ -323,17 +166,12 @@ def main(args, dataset, llm, video_folder):
     """
     Evaluate over the full dataset in batches: build prompts, run vLLM,
     extract answers, compute metrics, and save results.
-
-    When args.ablation_samples > 0, a video-ablation verification pass runs on
-    the first N samples after all batches have been evaluated.
     """
     predictions, ground_truths = [], []
     all_question_type_ids, all_question_types = [], []
-    all_results, all_ablation_records = [], []
+    all_results = []
     batch_size = 128
     all_batch_video_dirs = set()
-    ablation_samples_remaining = args.ablation_samples
-    ablation_queue = []
 
     if args.use_lora:
         lora_name = (
@@ -431,16 +269,6 @@ def main(args, dataset, llm, video_folder):
                 print(f"  type {qt:>3}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}")
         print(f"[DONE] batch: results_{start_idx}_{end_idx}\n{'-' * 100}")
 
-        if ablation_samples_remaining > 0:
-            n_ablate = min(len(batch), ablation_samples_remaining)
-            ablation_queue.append({
-                "prompts": prompts[:n_ablate],
-                "batch":   batch[:n_ablate],
-                "preds":   batch_predictions[:n_ablate],
-                "start_idx": start_idx,
-            })
-            ablation_samples_remaining -= len(batch)
-
     # ── Final metrics ────────────────────────────────────────────────────────
     final_metrics = compute_metrics(ground_truths, predictions)
     print(f"FINAL Accuracy: {final_metrics['accuracy']:.4f}  F1: {final_metrics['f1']:.4f}")
@@ -474,20 +302,6 @@ def main(args, dataset, llm, video_folder):
         json.dump(qa_metrics_combined, f, ensure_ascii=False, indent=4, default=str)
     print(f"Saved QA metrics: {qa_metrics_path}")
 
-    # ── Video ablation pass ──────────────────────────────────────────────────
-    if ablation_queue:
-        print(f"\n{'=' * 80}\nABLATION PASS — {sum(len(q['batch']) for q in ablation_queue)} samples\n{'=' * 80}")
-        for entry in ablation_queue:
-            records = run_video_ablation(
-                llm=llm, prompts=entry["prompts"], batch=entry["batch"],
-                sampling_params=sampling_params, preds_with_video=entry["preds"],
-                save_dir=save_dir, start_idx=entry["start_idx"],
-                lora_request=args.lora_request,
-            )
-            all_ablation_records.extend(records)
-    if all_ablation_records:
-        save_ablation_summary(all_ablation_records, save_dir)
-
     cleanup_video_dirs(all_batch_video_dirs)
 
 
@@ -499,7 +313,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run multimodal NACC QA evaluation with vLLM.")
     parser.add_argument("--config",          type=str,  default=None)
     parser.add_argument("--model_name",      type=str,  default=None)
-    parser.add_argument("--use_lora",        type=bool, default=False)
+    parser.add_argument("--use_lora",        type=str2bool, default=None)
     parser.add_argument("--lora_path",       type=str,  default=None)
     parser.add_argument("--dataset_name",    type=str,  default=None)
     parser.add_argument("--dataset_path",    type=str,  default=None)
@@ -509,8 +323,6 @@ if __name__ == "__main__":
     parser.add_argument("--result_dir",      type=str,  default=None)
     parser.add_argument("--save_dir",        type=str,  default=None)
     parser.add_argument("--video_folder",    type=str,  default=None)
-    parser.add_argument("--ablation_samples", type=int, default=256,
-                        help="Number of samples for video-ablation (0 to disable).")
     parser.add_argument("--hf_token",        type=str,  default=None,
                         help="HuggingFace read token (overrides config hf_read_token).")
     args = parser.parse_args()
@@ -523,7 +335,7 @@ if __name__ == "__main__":
         hf_login(token=hf_token)
 
     args.model_name   = args.model_name   or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
-    args.use_lora     = args.use_lora     or config.get("use_lora", False)
+    args.use_lora     = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
     lora_cfg = config.get("lora_path")
     if args.lora_path is None and lora_cfg is not None:
         dataset_name = config.get("dataset_name")
@@ -560,9 +372,9 @@ if __name__ == "__main__":
     args.video_folder = video_folder
 
     time = datetime.now()
-    log_dir = os.path.join(args.logs_save_dir + "eval", time.strftime("%Y-%m-%d"))
+    log_dir = os.path.join(args.logs_save_dir, "eval", time.strftime("%Y-%m-%d"))
     os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, time.strftime("%H-%M-%S.log.txt"))
+    log_path = os.path.join(log_dir, time.strftime("%H-%M-%S.log"))
     basicConfig(filename=log_path, level=INFO, format="%(asctime)s - %(levelname)s - %(message)s")
     sys.stdout = CustomStream(log_path, sys.stdout)
 
@@ -595,7 +407,6 @@ if __name__ == "__main__":
     )
 
     dataset = RadiologyDataset(file_path=args.dataset_path)
-    print(f"Ablation samples: {args.ablation_samples} ({'disabled' if args.ablation_samples == 0 else 'enabled'})")
 
     main(args, dataset, llm, video_folder)
     sys.stdout = sys.__stdout__

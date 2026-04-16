@@ -83,11 +83,11 @@ def fmt_val(val):
 def avg_pair(pairs):
     """
     Average a list of (acc, f1) pairs, skipping Nones.
-    Returns ("#DIV/0!", "#DIV/0!") when no valid pairs exist.
+    Returns ("N/A", "N/A") when no valid pairs exist.
     """
     valid = [p for p in pairs if p is not None]
     if not valid:
-        return "#DIV/0!", "#DIV/0!"
+        return "N/A", "N/A"
     avg_acc = sum(p[0] for p in valid) / len(valid)
     avg_f1 = sum(p[1] for p in valid) / len(valid)
     return f"{avg_acc:.2f}", f"{avg_f1:.2f}"
