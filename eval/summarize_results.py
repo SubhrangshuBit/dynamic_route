@@ -1,203 +1,299 @@
 """
-Summarize evaluation results for experiment_A (Last 2 layers of Vision)
-and experiment_B (All layers of Vision & Lang) into a structured table.
+Summarize evaluation results as printed markdown tables.
 
-Output is saved as an xlsx file under the results directory.
+Summary    – Zero-shot | best fine-tuned (by clinical F1 or acc) |
+             merged adapters per algo.  Grouped by LoRA location × algorithm,
+             one block per question type.  Clinical metrics (Normal Acc,
+             Abnormal Acc, Clin F1) are included in the Overall section.
+
+Per-Checkpoint – Every fine-tuned checkpoint listed individually.
 """
 
 import json
+import sys
 from pathlib import Path
+from statistics import mean as _mean
 
-import pandas as pd
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from utils.metrics import compute_clinical_metrics, norm_by_family, qa_family
 
-RESULTS_DIR = Path(__file__).parent.parent / "results"
+# ─── Config ────────────────────────────────────────────────────────────────────
+RESULTS_DIR  = Path(__file__).parent.parent / "results"
+MODEL_DIR_FT = "Qwen3.5-4B_lora=True"
+MODEL_DIR_ZS = "Qwen3.5-4B_lora=False"
+MODEL_DIR_MG = "Qwen3.5-4B_merged"
 
-DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]
-DATASET_DISPLAY = ["Haemorrhage", "Temporal Atrophy", "Frontal Atrophy"]
-
-EXPERIMENTS = [
-    {
-        "name": "experiment_A",
-        "label": "Last 2 layers of Vision",
-        "model_dir": "Qwen3.5-4B_lora=True",
-        "checkpoints": [100, 200, 300, 400],
-    },
-    {
-        "name": "experiment_B",
-        "label": "All layers of Vision & Lang",
-        "model_dir": "Qwen3.5-4B_lora=True",
-        "checkpoints": [100, 200, 300],
-    },
+# (filesystem_name, display_label)
+DATASETS = [
+    ("Hemorrhage",      "Haemorrhage"),
+    ("TemporalAtrophy", "Temporal Atrophy"),
+    ("FrontalAtrophy",  "Frontal Atrophy"),
 ]
 
-ZERO_SHOT_MODEL_DIR = "Qwen3.5-4B_lora=False"
+EXPERIMENTS = {
+    "experiment_A": {"label": "Last 2 layers of vision",     "checkpoints": [100, 200, 300, 400]},
+    "experiment_B": {"label": "All layers of Vision & Lang", "checkpoints": [100, 200, 300]},
+}
 
-# (display_name, key_in_metrics)
-# key is "overall" or a question_type_id string
-QUESTION_SECTIONS = [
-    ("Overall", "overall"),
-    ("Minimal Pair Discrimination (11)", "11"),
-    ("Choice Verification (12)", "12"),
-    ("Yes/No (2)", "2"),
-    ("Multiple Choice (3)", "3"),
-    ("True/False (5)", "5"),
-    ("Opposite Statement (Contradiction) (7)", "7"),
+# (question_type_id, section_display_name)  –  None = aggregate over all types
+QUESTION_TYPES = [
+    (None, "Overall"),
+    (11,   "Minimal Pair Discrimination (11)"),
+    (12,   "Choice Verification (12)"),
+    (2,    "Yes/No (2)"),
+    (3,    "Multiple Choice (3)"),
+    (5,    "True/False (5)"),
+    (7,    "Opposite Statement (Contradiction) (7)"),
 ]
 
+_ALGO_LABEL = {
+    "dare_ties":   "DARE-TIES Merged",
+    "dare_linear": "DARE-Linear Merged",
+    "dare":        "DARE Merged",
+    "ties":        "TIES Merged",
+    "linear":      "Linear Merged",
+}
 
-def load_metrics(path: Path):
-    """
-    Load qa_metrics.json and return a dict keyed by:
-      "overall" -> (accuracy_pct, f1_pct)
-      "11", "12", ... -> (accuracy_pct, f1_pct) for each question type_id
-    Returns None if file is missing or malformed.
-    """
+# ─── JSON / metrics helpers ────────────────────────────────────────────────────
+
+def _load_json(path: Path):
     if not path.exists():
         return None
     try:
-        with path.open() as f:
-            data = json.load(f)
-        summary = data["qa_summary"]
-        metrics = {}
-
-        ov = summary["overall"]
-        metrics["overall"] = (ov["accuracy"] * 100, ov["macro_f1"] * 100)
-
-        for type_id, type_data in summary.get("per_type", {}).items():
-            metrics[type_id] = (
-                type_data["accuracy"] * 100,
-                type_data["macro_f1"] * 100,
-            )
-        return metrics
-    except (KeyError, json.JSONDecodeError):
+        return json.loads(path.read_text())
+    except (json.JSONDecodeError, OSError):
         return None
 
 
-def fmt_val(val):
-    """Format a float to 2 decimal places, or return empty string for None."""
-    if val is None:
-        return ""
-    return f"{val:.2f}"
+def _clinical_from_all_results(ar_path: Path):
+    data = _load_json(ar_path)
+    if not data:
+        return None
+    gts, preds, path_labels = [], [], []
+    for r in data:
+        fam = qa_family(r.get("question_type_id"))
+        gts.append(norm_by_family(r["answer"], fam))
+        preds.append(norm_by_family(r.get("prediction", ""), fam))
+        path_labels.append(r.get("path_label") or r.get("answer_text", ""))
+    return compute_clinical_metrics(gts, preds, path_labels) if gts else None
 
 
-def avg_pair(pairs):
-    """
-    Average a list of (acc, f1) pairs, skipping Nones.
-    Returns ("N/A", "N/A") when no valid pairs exist.
-    """
-    valid = [p for p in pairs if p is not None]
+def _read_metrics(qa_path: Path, qt_id=None):
+    qm = _load_json(qa_path)
+    if qm is None:
+        return None
+
+    if qt_id is None:
+        ov  = qm.get("qa_summary", {}).get("overall", {})
+        acc = ov.get("accuracy")
+        f1  = ov.get("macro_f1")
+        if acc is None:
+            return None
+        result = {"acc": acc, "f1": f1}
+        cm = qm.get("clinical_metrics") or _clinical_from_all_results(
+            qa_path.parent / "all_results.json"
+        )
+        if cm:
+            result.update({
+                "norm_acc": cm["normal_accuracy"],
+                "abn_acc":  cm["abnormal_accuracy"],
+                "clin_f1":  cm["macro_clinical_f1"],
+            })
+        return result
+    else:
+        per_type = qm.get("qa_summary", {}).get("per_type", {})
+        info     = per_type.get(qt_id) or per_type.get(str(qt_id))
+        if info is None:
+            return None
+        acc = info.get("accuracy")
+        return {"acc": acc, "f1": info.get("macro_f1")} if acc is not None else None
+
+# ─── Path helpers ──────────────────────────────────────────────────────────────
+
+def _zs_path(ds: str) -> Path:
+    return RESULTS_DIR / "zero_shot" / ds / MODEL_DIR_ZS / "qa_metrics.json"
+
+
+def _ft_path(exp: str, ds: str, step: int) -> Path:
+    return RESULTS_DIR / exp / ds / MODEL_DIR_FT / f"checkpoint_{step}" / "qa_metrics.json"
+
+
+def _parse_algo(dir_name: str) -> str:
+    return dir_name[:dir_name.index("@")].rsplit("_", 1)[0]
+
+
+def _merged_for(exp: str, ds: str):
+    base = RESULTS_DIR / exp / "merged" / MODEL_DIR_MG
+    found = {}
+    if not base.is_dir():
+        return found
+    for d in sorted(base.iterdir()):
+        if not d.is_dir() or "@" not in d.name:
+            continue
+        qa_path = d / ds / "qa_metrics.json"
+        if qa_path.exists():
+            algo  = _parse_algo(d.name)
+            label = _ALGO_LABEL.get(algo, f"{algo.upper()} Merged")
+            found[label] = qa_path
+    return found
+
+# ─── Averaging helpers ─────────────────────────────────────────────────────────
+
+def _smean(vals):
+    valid = [v for v in vals if v is not None]
+    return _mean(valid) if valid else None
+
+
+def _mean_metrics(ms):
+    valid = [m for m in ms if m is not None]
     if not valid:
-        return "N/A", "N/A"
-    avg_acc = sum(p[0] for p in valid) / len(valid)
-    avg_f1 = sum(p[1] for p in valid) / len(valid)
-    return f"{avg_acc:.2f}", f"{avg_f1:.2f}"
+        return None
+    result = {
+        "acc": _smean([m.get("acc") for m in valid]),
+        "f1":  _smean([m.get("f1")  for m in valid]),
+    }
+    clin = [m for m in valid if "clin_f1" in m]
+    if clin:
+        result.update({
+            "norm_acc": _smean([m["norm_acc"] for m in clin]),
+            "abn_acc":  _smean([m["abn_acc"]  for m in clin]),
+            "clin_f1":  _smean([m["clin_f1"]  for m in clin]),
+        })
+    return result
+
+# ─── Row data builders ─────────────────────────────────────────────────────────
+# Each row: (lora_label, algo_label, {ds_dir: metrics_or_None})
+
+def _build_rows_summary(qt_id):
+    rows = []
+
+    rows.append(("", "Zero-shot",
+                 {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
+
+    for exp, info in EXPERIMENTS.items():
+        lbl   = info["label"]
+        ckpts = info["checkpoints"]
+
+        ckpt_ds = {s: {ds: _read_metrics(_ft_path(exp, ds, s), qt_id)
+                       for ds, _ in DATASETS}
+                   for s in ckpts}
+
+        def _score(m):
+            if m is None:
+                return -1.0
+            return m.get("clin_f1", m.get("acc", -1.0)) if qt_id is None else m.get("acc", -1.0)
+
+        best = max(ckpts,
+                   key=lambda s: _smean([_score(ckpt_ds[s][ds]) for ds, _ in DATASETS]) or -1.0)
+        rows.append((lbl, f"Fine-tuned @ {best} steps", ckpt_ds[best]))
+
+        algos = {}
+        for ds, _ in DATASETS:
+            for algo_lbl, qa_path in _merged_for(exp, ds).items():
+                algos.setdefault(algo_lbl, {})[ds] = _read_metrics(qa_path, qt_id)
+        for algo_lbl in sorted(algos):
+            rows.append((lbl, algo_lbl, algos[algo_lbl]))
+
+    return rows
 
 
-def build_data_row(lora_label, algo_label, per_dataset_metrics, key):
-    """
-    Build a 10-element list for one data row:
-      [lora_label, algo_label, H_acc, H_f1, T_acc, T_f1, F_acc, F_f1, avg_acc, avg_f1]
-    per_dataset_metrics: dict dataset -> metrics_dict (or None)
-    key: "overall" or question type_id string
-    """
-    row = [lora_label, algo_label]
-    pairs = []
-    for dataset in DATASETS:
-        m = per_dataset_metrics.get(dataset)
-        val = m.get(key) if m is not None else None
-        pairs.append(val)
-        row.append(fmt_val(val[0]) if val else "")
-        row.append(fmt_val(val[1]) if val else "")
+def _build_rows_perckpt(qt_id):
+    rows = []
+    rows.append(("", "Zero-shot",
+                 {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
+    for exp, info in EXPERIMENTS.items():
+        lbl = info["label"]
+        for step in info["checkpoints"]:
+            rows.append((lbl, f"Fine-tuned @ {step} steps",
+                         {ds: _read_metrics(_ft_path(exp, ds, step), qt_id)
+                          for ds, _ in DATASETS}))
+    return rows
 
-    a_acc, a_f1 = avg_pair(pairs)
-    row.extend([a_acc, a_f1])
-    return row
+# ─── Markdown table printer ────────────────────────────────────────────────────
+
+def _pct(v):
+    return "—" if v is None else f"{v * 100:.2f}"
+
+
+def _print_section(rows, qt_id, qt_name):
+    has_clinical = (qt_id is None)
+    ds_labels    = [label for _, label in DATASETS]
+    ds_keys      = [key   for key,  _  in DATASETS]
+
+    # Build column header groups
+    if has_clinical:
+        ds_subcols = ["Acc", "F1", "Norm Acc", "Abn Acc", "Clin F1"]
+    else:
+        ds_subcols = ["Acc", "F1"]
+    avg_subcols = ["Acc", "F1"]
+
+    # ── section heading ────────────────────────────────────────────────────────
+    print(f"\n### {qt_name}\n")
+
+    # ── build flat header & separator ─────────────────────────────────────────
+    # Columns: LoRA location | Algorithm | <ds_subcols per dataset> | <avg_subcols>
+    header_parts = ["LoRA location", "Algorithm"]
+    for ds_label in ds_labels:
+        for sc in ds_subcols:
+            header_parts.append(f"{ds_label} {sc}")
+    for sc in avg_subcols:
+        header_parts.append(f"Avg {sc}")
+
+    # ── collect data rows ──────────────────────────────────────────────────────
+    table_rows = []
+    prev_lora  = None
+    for lora_label, algo_label, ds_metrics in rows:
+        show_lora = lora_label if lora_label != prev_lora else ""
+        prev_lora = lora_label
+
+        cells = [show_lora, algo_label]
+        per_ds_list = []
+        for ds_key in ds_keys:
+            m = ds_metrics.get(ds_key)
+            per_ds_list.append(m)
+            if has_clinical:
+                cells += [_pct(m.get("acc") if m else None),
+                          _pct(m.get("f1")  if m else None),
+                          _pct(m.get("norm_acc") if m else None),
+                          _pct(m.get("abn_acc")  if m else None),
+                          _pct(m.get("clin_f1")  if m else None)]
+            else:
+                cells += [_pct(m.get("acc") if m else None),
+                          _pct(m.get("f1")  if m else None)]
+
+        avg = _mean_metrics([m for m in per_ds_list if m is not None])
+        cells += [_pct(avg.get("acc") if avg else None),
+                  _pct(avg.get("f1")  if avg else None)]
+        table_rows.append(cells)
+
+    # ── compute column widths ──────────────────────────────────────────────────
+    widths = [len(h) for h in header_parts]
+    for row in table_rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+
+    def _fmt_row(cells):
+        return "| " + " | ".join(c.ljust(widths[i]) for i, c in enumerate(cells)) + " |"
+
+    sep = "| " + " | ".join("-" * w for w in widths) + " |"
+
+    print(_fmt_row(header_parts))
+    print(sep)
+    for row in table_rows:
+        print(_fmt_row(row))
+
+
+def _print_table(build_rows_fn, title):
+    print(f"\n# {title}")
+    for qt_id, qt_name in QUESTION_TYPES:
+        rows = build_rows_fn(qt_id)
+        _print_section(rows, qt_id, qt_name)
 
 
 def main():
-    # ------------------------------------------------------------------ #
-    # Load all data up front
-    # ------------------------------------------------------------------ #
-    zero_shot = {}
-    for dataset in DATASETS:
-        path = (
-            RESULTS_DIR
-            / "zero_shot"
-            / dataset
-            / ZERO_SHOT_MODEL_DIR
-            / "qa_metrics.json"
-        )
-        zero_shot[dataset] = load_metrics(path)
-
-    exp_data = {}
-    for exp in EXPERIMENTS:
-        exp_name = exp["name"]
-        exp_data[exp_name] = {}
-        for dataset in DATASETS:
-            exp_data[exp_name][dataset] = {}
-            for ckpt in exp["checkpoints"]:
-                path = (
-                    RESULTS_DIR
-                    / exp_name
-                    / dataset
-                    / exp["model_dir"]
-                    / f"checkpoint_{ckpt}"
-                    / "qa_metrics.json"
-                )
-                exp_data[exp_name][dataset][ckpt] = load_metrics(path)
-
-    # ------------------------------------------------------------------ #
-    # Build rows
-    # ------------------------------------------------------------------ #
-    rows = []
-
-    # Top-level dataset header (spans 2 cols each)
-    header_cells = ["Dataset", ""]
-    for d in DATASET_DISPLAY:
-        header_cells += [d, ""]
-    header_cells += ["Average", ""]
-    rows.append(header_cells)
-
-    for section_idx, (section_name, key) in enumerate(QUESTION_SECTIONS):
-        # Section label row
-        rows.append(["", "", section_name] + [""] * 7)
-
-        # Column sub-header row
-        if section_idx == 0:
-            col_header = (
-                ["LoRA location", "Algorithm"]
-                + ["Accuracy (%)", "F1-Score (%)"] * 4
-            )
-        else:
-            col_header = (
-                ["", ""]
-                + ["Accuracy (%)", "F1-Score (%)"] * 4
-            )
-        rows.append(col_header)
-
-        # Zero-shot row
-        rows.append(build_data_row("", "Zero-shot", zero_shot, key))
-
-        # Experiment rows
-        for exp in EXPERIMENTS:
-            exp_name = exp["name"]
-            lora_label = exp["label"]
-            for i, ckpt in enumerate(exp["checkpoints"]):
-                label = lora_label if i == 0 else ""
-                algo = f"Fine-tuned @ {{{ckpt}}}-steps"
-                per_ds = {
-                    dataset: exp_data[exp_name][dataset][ckpt]
-                    for dataset in DATASETS
-                }
-                rows.append(build_data_row(label, algo, per_ds, key))
-
-    # ------------------------------------------------------------------ #
-    # Write xlsx
-    # ------------------------------------------------------------------ #
-    out_path = RESULTS_DIR / "summary_results.xlsx"
-    df = pd.DataFrame(rows)
-    df.to_excel(out_path, index=False, header=False)
-    print(f"Saved: {out_path}")
+    _print_table(_build_rows_summary, "NACC — Summary")
+    print("\n" + "=" * 80)
+    _print_table(_build_rows_perckpt, "NACC — Per Checkpoint")
 
 
 if __name__ == "__main__":

@@ -10,12 +10,14 @@ import re
 import tempfile
 from collections import Counter
 
+import torch.nn.functional as F
+
 from cv2 import remap
 import numpy as np
 import torch
 from sklearn.model_selection import StratifiedKFold
 from torch.utils.data import Dataset, Subset, WeightedRandomSampler
-from transformers import Trainer, TrainingArguments
+from transformers import Trainer, TrainingArguments, EarlyStoppingCallback
 from transformers.integrations import WandbCallback
 
 from lib.model import load_model
@@ -25,7 +27,7 @@ from utils.io import (
     mask_labels_for_assistant,
     pretty_print_qa,
 )
-from utils.metrics import compute_qa_metrics
+from utils.metrics import compute_qa_metrics, compute_clinical_metrics
 from utils.video import images_to_video, load_video_with_metadata, select_slices
 
 
@@ -37,6 +39,33 @@ def _maybe_gc_and_empty_cuda():
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+
+def _compute_focal_loss(logits: torch.Tensor, labels: torch.Tensor, gamma: float) -> torch.Tensor:
+    """
+    Focal cross-entropy loss (Lin et al. 2017).
+
+    Down-weights easy (high-confidence) tokens and focuses gradient on hard
+    examples, which helps when the model confidently memorises the majority
+    class.  gamma=0 reduces to standard cross-entropy.
+
+    Reuses the logit tensor already materialised by the model forward pass so
+    there is no additional memory overhead beyond a single (B*(T-1),) float
+    tensor for the per-token CE values.
+
+    Args:
+        logits: (B, T, V) model output logits (bfloat16 / float32).
+        labels: (B, T) token labels with -100 for ignored positions.
+        gamma:  Focusing parameter ≥ 0.  Typical values: 0.5–2.0.
+    """
+    B, T, V = logits.shape
+    shift_logits = logits[..., :-1, :].contiguous().view(-1, V)  # (B*(T-1), V)
+    shift_labels = labels[..., 1:].contiguous().view(-1)          # (B*(T-1),)
+    ce           = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100, reduction="none")
+    p_t          = torch.exp(-ce)                                  # confidence on correct token
+    focal_weight = (1.0 - p_t) ** gamma
+    valid        = (shift_labels != -100).float()
+    return (focal_weight * ce * valid).sum() / valid.sum().clamp(min=1)
 
 
 # =============================================================================
@@ -163,6 +192,8 @@ class MRIVideoDataset(Dataset):
             "video_metadata": video_metadata,
             "id": example["id"],
             "answer_label": example["qa"]["Answer"],
+            # Absolute Normal/Abnormal label from path_labels (not the relative Yes/No answer).
+            "path_label": self.path_labels[idx] if self.path_labels else "",
             "question_type": question_type,
             "question_type_id": example["qa"].get("Question Type ID", -1),
         }
@@ -291,6 +322,7 @@ def trainer_loader(
         mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants)
         batch["raw_texts"]        = texts
         batch["answer_label"]     = [ex["answer_label"] for ex in examples]
+        batch["path_label"]       = [ex.get("path_label", "") for ex in examples]
         batch["question_type"]    = [ex.get("question_type", "") for ex in examples]
         batch["question_type_id"] = [ex.get("question_type_id", -1) for ex in examples]
         batch["_temp_dir"]        = tmpdir
@@ -305,14 +337,16 @@ def trainer_loader(
     class QATrainer(Trainer):
         """Trainer with GPU cleanup, QA eval metrics, and filtered W&B logging."""
 
-        def __init__(self, *args, sampler=None, pad_token_id=None, **kwargs):
+        def __init__(self, *args, sampler=None, pad_token_id=None, focal_gamma=0.0, **kwargs):
             super().__init__(*args, **kwargs)
             self._sampler = sampler
             self._pad_token_id = pad_token_id
+            self._focal_gamma = focal_gamma
             self._eval_preds: list = []
             self._eval_labels: list = []
             self._eval_qtypes: list = []
             self._eval_qtype_ids: list = []
+            self._eval_path_labels: list = []
 
         def get_train_dataloader(self):
             if self._sampler is None:
@@ -344,15 +378,27 @@ def trainer_loader(
                         for qt, info in qa_summary.get("per_type", {}).items()
                         for m in ("accuracy", "macro_f1")
                     }
+                    clinical = compute_clinical_metrics(
+                        self._eval_labels, self._eval_preds, self._eval_path_labels
+                    ) if self._eval_path_labels else {}
                     logs = {
                         **logs,
                         "eval_accuracy": qa_overall["accuracy"],
                         "eval_macro_f1": qa_overall["macro_f1"],
                         **per_type_metrics,
+                        # Clinical metrics expose majority-class collapse invisible to
+                        # formatted-answer accuracy on imbalanced datasets.
+                        **{f"eval_clinical_{k}": v for k, v in clinical.items()
+                           if isinstance(v, float)},
                     }
                     print(f"\n{'=' * 80}")
                     print(f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}")
                     print(f"  Accuracy: {qa_overall['accuracy']:.4f}  |  Macro-F1: {qa_overall['macro_f1']:.4f}")
+                    if clinical:
+                        print(f"  Clinical macro-F1: {clinical.get('macro_clinical_f1', 0):.4f}"
+                              f"  (Normal acc={clinical.get('normal_accuracy', 0):.4f}"
+                              f"  Abnormal acc={clinical.get('abnormal_accuracy', 0):.4f}"
+                              f"  n_abn={clinical.get('n_abnormal', 0)})")
                     for qt, info in qa_summary.get("per_type", {}).items():
                         print(f"  type {str(qt):>35s}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}")
                     print("=" * 80)
@@ -365,13 +411,22 @@ def trainer_loader(
         def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
             raw_texts        = inputs.pop("raw_texts", None)
             answer_label     = inputs.pop("answer_label", None)
+            path_label       = inputs.pop("path_label", None)
             question_type    = inputs.pop("question_type", None)
             question_type_id = inputs.pop("question_type_id", None)
             inputs.pop("_temp_dir", None)
 
             try:
                 outputs = model(**inputs)
-                loss = outputs.loss
+                # Focal loss focuses gradient on hard/uncertain tokens, reducing the
+                # model's ability to coast on majority-class shortcuts.  Falls back to
+                # the model's standard CE loss when focal_gamma == 0 (default).
+                if (self._focal_gamma > 0
+                        and outputs.logits is not None
+                        and inputs.get("labels") is not None):
+                    loss = _compute_focal_loss(outputs.logits, inputs["labels"], self._focal_gamma)
+                else:
+                    loss = outputs.loss
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
                 seq_len = inputs["input_ids"].shape[-1]
@@ -421,6 +476,7 @@ def trainer_loader(
                         self._eval_labels.append(lbl)
                         self._eval_qtypes.append(question_type[i] if question_type else "")
                         self._eval_qtype_ids.append(question_type_id[i] if question_type_id else -1)
+                        self._eval_path_labels.append(path_label[i] if path_label else "")
 
             if return_outputs:
                 return (loss, outputs)
@@ -439,17 +495,41 @@ def trainer_loader(
             self._eval_labels.clear()
             self._eval_qtypes.clear()
             self._eval_qtype_ids.clear()
+            self._eval_path_labels.clear()
             metrics = super().evaluate(
                 eval_dataset=eval_dataset,
                 ignore_keys=ignore_keys,
                 metric_key_prefix=metric_key_prefix,
             )
+            # Inject QA and clinical metrics into the returned dict so that
+            # load_best_model_at_end / metric_for_best_model="eval_accuracy" works
+            # correctly (the base Trainer only knows about eval_loss).
+            is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
+            if self._eval_preds and is_main:
+                qa_overall, _ = compute_qa_metrics(
+                    self._eval_labels, self._eval_preds,
+                    question_type_ids=self._eval_qtype_ids,
+                    question_types=self._eval_qtypes,
+                )
+                metrics["eval_accuracy"] = qa_overall["accuracy"]
+                metrics["eval_macro_f1"] = qa_overall["macro_f1"]
+                if self._eval_path_labels:
+                    clinical = compute_clinical_metrics(
+                        self._eval_labels, self._eval_preds, self._eval_path_labels
+                    )
+                    metrics["eval_clinical_macro_f1"]   = clinical["macro_clinical_f1"]
+                    metrics["eval_abnormal_accuracy"]   = clinical["abnormal_accuracy"]
+                    metrics["eval_normal_accuracy"]     = clinical["normal_accuracy"]
             _maybe_gc_and_empty_cuda()
             return metrics
 
     base_output_dir = config.get("save_dir").format(dataset_name=config.get("dataset_name"))
     output_dir = os.path.join(base_output_dir, fold_tag) if fold_tag else base_output_dir
     has_eval = eval_dataset is not None
+    # Clinical metrics are available when path_labels exist (used for weighted sampling).
+    # Prefer macro_clinical_f1 as the best-model criterion; fall back to eval_accuracy.
+    has_clinical = labels is not None and has_eval
+    best_metric = "eval_clinical_macro_f1" if has_clinical else ("eval_accuracy" if has_eval else None)
 
     training_args = TrainingArguments(
         output_dir=output_dir,
@@ -475,8 +555,11 @@ def trainer_loader(
         eval_strategy="steps" if has_eval else "no",
         eval_steps=20 if has_eval else None,
         load_best_model_at_end=has_eval,
-        metric_for_best_model="eval_loss" if has_eval else None,
-        greater_is_better=False if has_eval else None,
+        # Prefer macro_clinical_f1 (catches majority-class collapse) when path_labels
+        # are available; fall back to eval_accuracy otherwise.  Both are injected into
+        # the metrics dict by the custom evaluate() override.
+        metric_for_best_model=best_metric,
+        greater_is_better=True if has_eval else None,
         dataloader_num_workers=dataloader_num_workers,
         ddp_find_unused_parameters=config.get("ddp_find_unused_parameters", True),
         label_names=["labels"],
@@ -487,16 +570,26 @@ def trainer_loader(
     if config.get("use_lora", False):
         model.enable_input_require_grads()
 
+    # Focal loss: gamma=0 → standard CE (off by default).  Enable via
+    # focal_loss: True + focal_gamma: 2.0 in train_config.yml.
+    focal_gamma = config.get("focal_gamma", 0.0) if config.get("focal_loss", False) else 0.0
+
+    callbacks = [_FilteredWandbCallback()]
+    if has_eval:
+        early_stopping_patience = config.get("early_stopping_patience", 5)
+        callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))
+
     return QATrainer(
         model=model,
         args=training_args,
         train_dataset=dataset,
         eval_dataset=eval_dataset,
         data_collator=collate_fn,
-        callbacks=[_FilteredWandbCallback()],
+        callbacks=callbacks,
         sampler=sampler,
         processing_class=processor,
         pad_token_id=pad_token_id,
+        focal_gamma=focal_gamma,
     )
 
 

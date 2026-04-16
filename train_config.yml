@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "FrontalAtrophy"
-experiment_name: 'experiment_B'
+dataset_name: "TemporalAtrophy"
+experiment_name: 'experiment_C'
 
 # =============================================================================
 # Model
@@ -17,7 +17,7 @@ use_lora: True
 # Default rank/alpha (used for vision encoder blocks)
 lora_r: 8
 lora_alpha: 16
-lora_dropout: 0.05
+lora_dropout: 0.10   # Increased from 0.05 to reduce majority-class overfitting
 
 # Per-module rank/alpha overrides (PEFT ≥ 0.7, keys are regex patterns)
 # Patterns are matched in order; the first match wins.
@@ -44,6 +44,13 @@ lora_alpha_pattern:
 #   Omit (or set to null) to keep all modules regardless of algo.
 lora_top_k_algo: "all"
 # lora_top_k: null
+
+# Focal loss: reduces the model's ability to exploit majority-class shortcuts
+# by down-weighting easy (high-confidence) tokens.
+# Set focal_loss: True to enable; focal_gamma controls focus strength
+# (0 = standard CE, 2.0 = default focal).  Disabled by default.
+focal_loss: True
+focal_gamma: 2.0
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -92,6 +99,9 @@ temporal_merge_size: 2   # Frame count must be divisible by this
 # =============================================================================
 # Training
 # =============================================================================
+# Class labels used by the WeightedRandomSampler (must match RadiologyDataset.path_labels).
+answer_options: ["Normal", "Abnormal"]
+
 train_batch_size: 1
 train_max_len: 16384
 num_training_epoch: 3
@@ -106,20 +116,21 @@ weight_decay: 0.01
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
+early_stopping_patience: 5
 
 # Precision (bf16 recommended for Ampere+ GPUs)
 fp16: False
 bf16: True
 
 # Device
-device_map:
+device_map: "auto"
 
 # =============================================================================
 # Checkpointing & Logging
 # =============================================================================
 save_strategy: "steps"
 save_steps: 100
-save_total_limit: 3
+save_total_limit: 5
 save_only_model: False
 logging_steps: 1
 log_save_platform: "wandb"

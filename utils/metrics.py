@@ -151,6 +151,54 @@ def compute_metrics(ground_truths, predictions):
     }
 
 
+def compute_clinical_metrics(ground_truths, predictions, answer_texts):
+    """
+    Compute clinical-label-level accuracy and macro F1 by mapping each QA
+    record's formatted-answer outcome back to the underlying binary clinical
+    finding (Normal / Abnormal).
+
+    Motivation: for severely imbalanced datasets (e.g. 97% Normal), a model
+    that predicts Normal for every patient achieves ~97% formatted-answer
+    accuracy while being clinically useless.  This function makes that collapse
+    visible by reporting per-class accuracy and the macro F1 over clinical labels.
+
+    Args:
+        ground_truths: Gold formatted answers ("Yes", "A", "False", …).
+        predictions:   Model predicted answers (same length).
+        answer_texts:  Absolute clinical labels per record ("Normal" or "Abnormal"),
+                       sourced from path_labels.  "Abnormal" → Abnormal; else → Normal.
+
+    Returns:
+        dict with keys:
+            normal_accuracy    – fraction of Normal records answered correctly.
+            abnormal_accuracy  – fraction of Abnormal records answered correctly.
+            macro_clinical_f1  – unweighted mean of Normal-F1 and Abnormal-F1.
+            n_normal           – total Normal records in the input.
+            n_abnormal         – total Abnormal records in the input.
+    """
+    true_c, pred_c = [], []
+    for pred, gt, at in zip(predictions, ground_truths, answer_texts):
+        clinical = "Abnormal" if str(at).strip().lower() in ("yes", "abnormal") else "Normal"
+        # Infer the model's clinical prediction from whether it got the formatted
+        # answer right.  For binary question types (Yes/No, True/False, A/B) this
+        # is exact; for 3-option MCQ it is an approximation.
+        correct  = str(pred).strip() == str(gt).strip()
+        inferred = clinical if correct else ("Abnormal" if clinical == "Normal" else "Normal")
+        true_c.append(clinical)
+        pred_c.append(inferred)
+
+    option_wise, macro = classification_metrics_per_option(pred_c, true_c)
+    norm = option_wise.get("Normal",   {"recall": 0.0, "f1": 0.0, "support": 0})
+    abn  = option_wise.get("Abnormal", {"recall": 0.0, "f1": 0.0, "support": 0})
+    return {
+        "normal_accuracy":   float(norm["recall"]),
+        "abnormal_accuracy": float(abn["recall"]),
+        "macro_clinical_f1": float(macro["macro_f1"]),
+        "n_normal":          int(norm["support"]),
+        "n_abnormal":        int(abn["support"]),
+    }
+
+
 def compute_qa_metrics(ground_truths, predictions, question_type_ids=None, question_types=None):
     """
     Question-type-aware evaluation: normalize by family, compute accuracy and per-option metrics.

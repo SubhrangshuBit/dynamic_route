@@ -35,7 +35,7 @@ from lib.dataset import RadiologyDataset
 from lib.trainer import build_video_content
 from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything, str2bool
 from utils.text import extract_answer_by_type
-from utils.metrics import compute_metrics, compute_qa_metrics
+from utils.metrics import compute_metrics, compute_qa_metrics, compute_clinical_metrics
 from utils.lora import _get_model_limits
 
 
@@ -128,7 +128,7 @@ def build_prompts_for_batch(batch, args, video_folder):
 
     prompts, video_paths_per_sample, video_metadata_per_sample = [], [], []
     batch_video_dirs = set()
-    temporal_merge_size = getattr(args, "temporal_merge_size", 2)
+    temporal_merge_size = args.temporal_merge_size
 
     for sample in batch:
         question_type = sample["qa"]["Question Type"]
@@ -325,10 +325,14 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         b_end = min(b_start + batch_size, local_end)
 
         batch = []
+        batch_path_labels = []
         for idx in range(b_start, b_end):
             s = dataset[idx]
             if s is not None:
                 batch.append(s)
+                pl = (dataset.path_labels[idx]
+                      if (hasattr(dataset, "path_labels") and dataset.path_labels) else "")
+                batch_path_labels.append(pl)
         if not batch:
             continue
 
@@ -340,7 +344,7 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         )
 
         batch_preds, batch_gts = [], []
-        for idx, (response_text, sample) in enumerate(zip(response_texts, batch)):
+        for idx, (response_text, sample, path_label) in enumerate(zip(response_texts, batch, batch_path_labels)):
             qt_id = sample["qa"].get("Question Type ID", 0)
             qt    = sample["qa"].get("Question Type", "")
             pred  = extract_answer_by_type(
@@ -372,7 +376,7 @@ def main(args, dataset, model, processor, video_folder, accelerator):
                 "question_type":        qt,
                 "question":             sample["qa"]["Question"],
                 "answer":               sample["qa"]["Answer"],
-                "answer_text":          sample["qa"].get("Answer Text", ""),
+                "path_label":           path_label,
                 "response":             response_text,
                 "prediction":           pred,
             })
@@ -426,10 +430,26 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         path = save_all_results(all_results, save_dir)
         print(f"Saved all results: {path}")
 
+        # Clinical metrics: use absolute Normal/Abnormal path_labels (from
+        # dataset.path_labels) rather than relative Yes/No answer_text values.
+        all_path_labels = [r.get("path_label", "") for r in all_results]
+        clinical_metrics = compute_clinical_metrics(
+            ground_truths, predictions, all_path_labels
+        )
+        print(f"\n  Clinical macro-F1:  {clinical_metrics['macro_clinical_f1']:.4f}")
+        print(f"  Normal   accuracy:  {clinical_metrics['normal_accuracy']:.4f}"
+              f"  (n={clinical_metrics['n_normal']})")
+        print(f"  Abnormal accuracy:  {clinical_metrics['abnormal_accuracy']:.4f}"
+              f"  (n={clinical_metrics['n_abnormal']})")
+
         qa_metrics_combined = {
-            "raw_metrics": final_metrics,
-            "qa_metrics":  qa_overall,
-            "qa_summary":  qa_summary,
+            "raw_metrics":      final_metrics,
+            "qa_metrics":       qa_overall,
+            "qa_summary":       qa_summary,
+            # ── Clinical-level metrics (primary discriminability measure) ────
+            # These expose majority-class collapse that is invisible to the
+            # balanced formatted-answer accuracy on imbalanced datasets.
+            "clinical_metrics": clinical_metrics,
         }
         os.makedirs(save_dir, exist_ok=True)
         qa_path = os.path.join(save_dir, "qa_metrics.json")
@@ -495,10 +515,12 @@ if __name__ == "__main__":
     args.img_size       = args.img_size       or config.get("img_size", 128)
     args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
 
-    args.save_dir      = args.save_dir      or config.get("save_dir")
-    args.logs_save_dir = args.logs_save_dir or config.get("logs_save_dir")
-    args.result_dir    = args.result_dir    or config.get("result_dir")
-    args.max_seq_len   = config.get("train_max_len", 32768)
+    args.save_dir           = args.save_dir      or config.get("save_dir")
+    args.logs_save_dir      = args.logs_save_dir or config.get("logs_save_dir")
+    args.result_dir         = args.result_dir    or config.get("result_dir")
+    args.max_seq_len        = config.get("train_max_len", 32768)
+    # Mirror training config so video encoding is identical between train and eval.
+    args.temporal_merge_size = config.get("temporal_merge_size", 2)
 
     if accelerator.is_main_process:
         for d in [args.save_dir, args.logs_save_dir, args.result_dir]:
