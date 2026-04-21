@@ -22,8 +22,8 @@ EXP_A_LORA_PATHS=(
 )
 
 EXP_B_LORA_PATHS=(
-    "save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-100"
-    "save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-200"
+    "save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-300"
+    "save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-300"
     "save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-300"
 )
 
@@ -104,12 +104,13 @@ EOF
 }
 
 # ── Submit jobs ───────────────────────────────────────────────────────────────
-DATASETS=(WhiteMatterHyperintensity)
-ALGORITHMS=(linear dare_ties ties)
+DATASETS=(Hemorrhage)
+ALGORITHMS=(ties)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "experiment_A" "$algo" "$ds" "${EXP_A_LORA_PATHS[@]}"
+        # submit_merge "experiment_A" "$algo" "$ds" "${EXP_A_LORA_PATHS[@]}"
         # submit_merge "experiment_B" "$algo" "$ds" "${EXP_B_LORA_PATHS[@]}"
+        submit_merge "experiment_C" "$algo" "$ds" "${EXP_B_LORA_PATHS[@]}"
     done
 done

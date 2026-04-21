@@ -395,7 +395,7 @@ def trainer_loader(
                     print(f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}")
                     print(f"  Accuracy: {qa_overall['accuracy']:.4f}  |  Macro-F1: {qa_overall['macro_f1']:.4f}")
                     if clinical:
-                        print(f"  Clinical macro-F1: {clinical.get('macro_clinical_f1', 0):.4f}"
+                        print(f"  Balanced accuracy: {clinical.get('balanced_accuracy', 0):.4f}"
                               f"  (Normal acc={clinical.get('normal_accuracy', 0):.4f}"
                               f"  Abnormal acc={clinical.get('abnormal_accuracy', 0):.4f}"
                               f"  n_abn={clinical.get('n_abnormal', 0)})")
@@ -517,9 +517,11 @@ def trainer_loader(
                     clinical = compute_clinical_metrics(
                         self._eval_labels, self._eval_preds, self._eval_path_labels
                     )
-                    metrics["eval_clinical_macro_f1"]   = clinical["macro_clinical_f1"]
-                    metrics["eval_abnormal_accuracy"]   = clinical["abnormal_accuracy"]
-                    metrics["eval_normal_accuracy"]     = clinical["normal_accuracy"]
+                    # Key must match what log() writes to log_history so that
+                    # load_best_model_at_end and EarlyStoppingCallback can find it.
+                    metrics["eval_clinical_balanced_accuracy"] = clinical["balanced_accuracy"]
+                    metrics["eval_abnormal_accuracy"]          = clinical["abnormal_accuracy"]
+                    metrics["eval_normal_accuracy"]            = clinical["normal_accuracy"]
             _maybe_gc_and_empty_cuda()
             return metrics
 
@@ -527,9 +529,9 @@ def trainer_loader(
     output_dir = os.path.join(base_output_dir, fold_tag) if fold_tag else base_output_dir
     has_eval = eval_dataset is not None
     # Clinical metrics are available when path_labels exist (used for weighted sampling).
-    # Prefer macro_clinical_f1 as the best-model criterion; fall back to eval_accuracy.
+    # Prefer balanced_accuracy as the best-model criterion; fall back to eval_accuracy.
     has_clinical = labels is not None and has_eval
-    best_metric = "eval_clinical_macro_f1" if has_clinical else ("eval_accuracy" if has_eval else None)
+    best_metric = "eval_clinical_balanced_accuracy" if has_clinical else ("eval_accuracy" if has_eval else None)
 
     training_args = TrainingArguments(
         output_dir=output_dir,
@@ -555,7 +557,7 @@ def trainer_loader(
         eval_strategy="steps" if has_eval else "no",
         eval_steps=20 if has_eval else None,
         load_best_model_at_end=has_eval,
-        # Prefer macro_clinical_f1 (catches majority-class collapse) when path_labels
+        # Prefer balanced_accuracy (catches majority-class collapse) when path_labels
         # are available; fall back to eval_accuracy otherwise.  Both are injected into
         # the metrics dict by the custom evaluate() override.
         metric_for_best_model=best_metric,

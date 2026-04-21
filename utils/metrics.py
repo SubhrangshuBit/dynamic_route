@@ -172,7 +172,8 @@ def compute_clinical_metrics(ground_truths, predictions, answer_texts):
         dict with keys:
             normal_accuracy    – fraction of Normal records answered correctly.
             abnormal_accuracy  – fraction of Abnormal records answered correctly.
-            macro_clinical_f1  – unweighted mean of Normal-F1 and Abnormal-F1.
+            balanced_accuracy  – unweighted mean of Normal and Abnormal recall
+                                 (= (sensitivity + specificity) / 2).
             n_normal           – total Normal records in the input.
             n_abnormal         – total Abnormal records in the input.
     """
@@ -190,10 +191,12 @@ def compute_clinical_metrics(ground_truths, predictions, answer_texts):
     option_wise, macro = classification_metrics_per_option(pred_c, true_c)
     norm = option_wise.get("Normal",   {"recall": 0.0, "f1": 0.0, "support": 0})
     abn  = option_wise.get("Abnormal", {"recall": 0.0, "f1": 0.0, "support": 0})
+    normal_acc   = float(norm["recall"])
+    abnormal_acc = float(abn["recall"])
     return {
-        "normal_accuracy":   float(norm["recall"]),
-        "abnormal_accuracy": float(abn["recall"]),
-        "macro_clinical_f1": float(macro["macro_f1"]),
+        "normal_accuracy":   normal_acc,
+        "abnormal_accuracy": abnormal_acc,
+        "balanced_accuracy": (normal_acc + abnormal_acc) / 2.0,
         "n_normal":          int(norm["support"]),
         "n_abnormal":        int(abn["support"]),
     }

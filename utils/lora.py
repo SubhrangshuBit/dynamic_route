@@ -4,6 +4,7 @@
 import os
 import json
 import torch
+import numpy as np
 from peft import PeftModel
 from safetensors.torch import load_file, save_file
 from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -122,6 +123,101 @@ def get_merged_path(lora_paths, config):
     return os.path.join(base_dir, f"merged/{tags}")
 
 
+def _normalize_task_vectors(peft_model, adapter_names):
+    """
+    Normalize each adapter's task vector ΔW = B @ A to a common per-layer
+    Frobenius norm before merging.
+
+    Motivation: two adapters can be perfectly orthogonal in direction yet have
+    wildly different L2 norms.  When τ₁ + τ₂ + τ₃ is computed additively, the
+    largest-norm adapter dominates; the others are effectively drowned out.
+    Normalising to a shared per-layer target (the mean ‖ΔW‖_F across adapters)
+    gives each expert an equal vote at every layer before the merge algorithm
+    (TIES / DARE-TIES) runs its own sparsification.
+
+    Only B is rescaled in-place (B_new = scale · B), so the rank-r structure
+    is preserved and the merge algorithm can still sparsify A and B separately.
+
+    Args:
+        peft_model:    A PeftModel with all adapters already loaded.
+        adapter_names: Ordered list of adapter name strings to normalise.
+    """
+    n_scaled = 0
+    with torch.no_grad():
+        for _, module in peft_model.named_modules():
+            if not (hasattr(module, "lora_A") and hasattr(module, "lora_B")):
+                continue
+            if not all(n in module.lora_A and n in module.lora_B for n in adapter_names):
+                continue
+
+            # ‖ΔW‖_F = ‖B @ A‖_F  for each adapter at this layer
+            norms = {}
+            for aname in adapter_names:
+                A = module.lora_A[aname].weight   # (r, d_in)
+                B = module.lora_B[aname].weight   # (d_out, r)
+                norms[aname] = float((B @ A).norm().item())
+
+            target = float(np.mean(list(norms.values())))
+            if target < 1e-12:
+                continue
+
+            for aname in adapter_names:
+                n = norms[aname]
+                if n < 1e-12:
+                    continue
+                module.lora_B[aname].weight.mul_(target / n)
+                n_scaled += 1
+
+    print(f"[normalize_task_vectors] Rescaled B matrices in {n_scaled} "
+          f"(module, adapter) pairs → all adapters share the same per-layer "
+          f"‖ΔW‖_F before merging.")
+
+
+def _apply_scope_lambda(peft_model, adapter_name, scope_lambda):
+    """
+    Scale the merged adapter's LoRA B matrices by a per-scope coefficient λ
+    after add_weighted_adapter has created the combined adapter.
+
+    Motivation: orthogonality analysis shows vision encoder blocks have
+    cosine similarities < 0.005 (very safe to merge at full strength), while
+    LM self-attention layers reach up to 0.027 (more directional interference).
+    Applying λ_lm < 1.0 to LM layers damps the merged delta for those modules,
+    reducing interference without removing the expert signal entirely.
+
+    Scope is inferred from the module name:
+        "visual" in name  →  "vis" scope  (vision encoder blocks)
+        everything else   →  "lm"  scope  (language-model layers)
+
+    Args:
+        peft_model:    PeftModel with the merged adapter already set as active.
+        adapter_name:  Name of the merged adapter (e.g. "dare_ties").
+        scope_lambda:  Dict mapping scope key to λ scalar,
+                       e.g. {"vis": 1.0, "lm": 0.7}.
+    """
+    vis_lambda = float(scope_lambda.get("vis", 1.0))
+    lm_lambda  = float(scope_lambda.get("lm",  1.0))
+
+    if vis_lambda == 1.0 and lm_lambda == 1.0:
+        return
+
+    n_vis = n_lm = 0
+    with torch.no_grad():
+        for name, module in peft_model.named_modules():
+            if not (hasattr(module, "lora_B") and adapter_name in module.lora_B):
+                continue
+            if "visual" in name:
+                if vis_lambda != 1.0:
+                    module.lora_B[adapter_name].weight.mul_(vis_lambda)
+                n_vis += 1
+            else:
+                if lm_lambda != 1.0:
+                    module.lora_B[adapter_name].weight.mul_(lm_lambda)
+                n_lm += 1
+
+    print(f"[scope_lambda] Applied λ_vis={vis_lambda} to {n_vis} vision modules, "
+          f"λ_lm={lm_lambda} to {n_lm} LM modules.")
+
+
 def resolve_lora_to_merged_path(lora_paths, config):
     """
     Merge one or more LoRA adapters into a single checkpoint and return its path.
@@ -138,8 +234,10 @@ def resolve_lora_to_merged_path(lora_paths, config):
 
     Args:
         lora_paths: Single adapter path (str) or list of adapter paths.
-        config: Dict with model_id, experiment_name, and optional
-                lora_merge_combination_type, lora_merge_density, lora_merge_weights.
+        config: Dict with model_id, experiment_name, and optional keys:
+                lora_merge_combination_type, lora_merge_density, lora_merge_weights,
+                lora_normalize_task_vectors (bool, default False),
+                lora_scope_lambda (dict, e.g. {"vis": 1.0, "lm": 0.7}).
 
     Returns:
         Path to the merged checkpoint (str), or original input if not a LoRA adapter.
@@ -196,12 +294,25 @@ def resolve_lora_to_merged_path(lora_paths, config):
         elif len(weights) != len(adapter_names):
             raise ValueError("Length of lora_merge_weights must match number of adapters")
 
+        # ── Optional: equalise per-layer ‖ΔW‖_F before merging ───────────────
+        # Prevents a high-magnitude adapter from dominating the additive sum.
+        if config.get("lora_normalize_task_vectors", False):
+            _normalize_task_vectors(peft_model, adapter_names)
+
         merged_adapter_name = combination_type
         peft_model.add_weighted_adapter(
             adapter_names, weights, merged_adapter_name,
             combination_type=combination_type, density=density,
         )
         peft_model.set_adapter(merged_adapter_name)
+
+        # ── Optional: per-scope lambda scaling after merging ──────────────────
+        # Vision layers are very orthogonal (cos-sim < 0.005) → merge at full
+        # strength.  LM layers show more interference (up to 0.027) → damp with
+        # λ_lm < 1.0 to reduce destructive interference in those modules.
+        scope_lambda = config.get("lora_scope_lambda")
+        if scope_lambda:
+            _apply_scope_lambda(peft_model, merged_adapter_name, scope_lambda)
 
     merged_model = peft_model.merge_and_unload()
     merged_model.save_pretrained(merged_dir)

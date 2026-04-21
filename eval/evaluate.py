@@ -436,7 +436,7 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         clinical_metrics = compute_clinical_metrics(
             ground_truths, predictions, all_path_labels
         )
-        print(f"\n  Clinical macro-F1:  {clinical_metrics['macro_clinical_f1']:.4f}")
+        print(f"\n  Balanced accuracy:  {clinical_metrics['balanced_accuracy']:.4f}")
         print(f"  Normal   accuracy:  {clinical_metrics['normal_accuracy']:.4f}"
               f"  (n={clinical_metrics['n_normal']})")
         print(f"  Abnormal accuracy:  {clinical_metrics['abnormal_accuracy']:.4f}"

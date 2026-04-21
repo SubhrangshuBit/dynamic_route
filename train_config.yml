@@ -1,7 +1,7 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "TemporalAtrophy"
+dataset_name: "Hemorrhage"
 experiment_name: 'experiment_C'
 
 # =============================================================================
@@ -49,7 +49,7 @@ lora_top_k_algo: "all"
 # by down-weighting easy (high-confidence) tokens.
 # Set focal_loss: True to enable; focal_gamma controls focus strength
 # (0 = standard CE, 2.0 = default focal).  Disabled by default.
-focal_loss: True
+focal_loss: False
 focal_gamma: 2.0
 
 lora_target_modules:
@@ -112,7 +112,7 @@ optim: "adamw_torch"
 learning_rate: 0.00005
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.05
-weight_decay: 0.01
+weight_decay: 0.05
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True

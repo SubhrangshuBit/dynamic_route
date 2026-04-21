@@ -1,10 +1,10 @@
 """
 Summarize evaluation results as printed markdown tables.
 
-Summary    – Zero-shot | best fine-tuned (by clinical F1 or acc) |
+Summary    – Zero-shot | best fine-tuned (by balanced accuracy or acc) |
              merged adapters per algo.  Grouped by LoRA location × algorithm,
              one block per question type.  Clinical metrics (Normal Acc,
-             Abnormal Acc, Clin F1) are included in the Overall section.
+             Abnormal Acc, Bal Acc) are included in the Overall section.
 
 Per-Checkpoint – Every fine-tuned checkpoint listed individually.
 """
@@ -97,7 +97,7 @@ def _read_metrics(qa_path: Path, qt_id=None):
             result.update({
                 "norm_acc": cm["normal_accuracy"],
                 "abn_acc":  cm["abnormal_accuracy"],
-                "clin_f1":  cm["macro_clinical_f1"],
+                "bal_acc":  cm["balanced_accuracy"],
             })
         return result
     else:
@@ -152,12 +152,12 @@ def _mean_metrics(ms):
         "acc": _smean([m.get("acc") for m in valid]),
         "f1":  _smean([m.get("f1")  for m in valid]),
     }
-    clin = [m for m in valid if "clin_f1" in m]
+    clin = [m for m in valid if "bal_acc" in m]
     if clin:
         result.update({
             "norm_acc": _smean([m["norm_acc"] for m in clin]),
             "abn_acc":  _smean([m["abn_acc"]  for m in clin]),
-            "clin_f1":  _smean([m["clin_f1"]  for m in clin]),
+            "bal_acc":  _smean([m["bal_acc"]  for m in clin]),
         })
     return result
 
@@ -181,7 +181,7 @@ def _build_rows_summary(qt_id):
         def _score(m):
             if m is None:
                 return -1.0
-            return m.get("clin_f1", m.get("acc", -1.0)) if qt_id is None else m.get("acc", -1.0)
+            return m.get("bal_acc", m.get("acc", -1.0)) if qt_id is None else m.get("acc", -1.0)
 
         best = max(ckpts,
                    key=lambda s: _smean([_score(ckpt_ds[s][ds]) for ds, _ in DATASETS]) or -1.0)
@@ -222,7 +222,7 @@ def _print_section(rows, qt_id, qt_name):
 
     # Build column header groups
     if has_clinical:
-        ds_subcols = ["Acc", "F1", "Norm Acc", "Abn Acc", "Clin F1"]
+        ds_subcols = ["Acc", "F1", "Norm Acc", "Abn Acc", "Bal Acc"]
     else:
         ds_subcols = ["Acc", "F1"]
     avg_subcols = ["Acc", "F1"]
@@ -256,7 +256,7 @@ def _print_section(rows, qt_id, qt_name):
                           _pct(m.get("f1")  if m else None),
                           _pct(m.get("norm_acc") if m else None),
                           _pct(m.get("abn_acc")  if m else None),
-                          _pct(m.get("clin_f1")  if m else None)]
+                          _pct(m.get("bal_acc")  if m else None)]
             else:
                 cells += [_pct(m.get("acc") if m else None),
                           _pct(m.get("f1")  if m else None)]

@@ -44,7 +44,7 @@ from lib.trainer import build_video_content
 from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything
 from utils.text import extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics, compute_clinical_metrics
-from utils.lora import _get_model_limits, _extract_lora_tag
+from utils.lora import _get_model_limits, _extract_lora_tag, _normalize_task_vectors, _apply_scope_lambda
 
 
 # =============================================================================
@@ -103,6 +103,11 @@ def load_model_and_processor(args, accelerator):
                 f"but {len(adapter_names)} adapters were given."
             )
 
+        # ── Optional: equalise per-layer ‖ΔW‖_F before merging ───────────────
+        if getattr(args, "normalize_task_vectors", False):
+            accelerator.print("[merge] Normalizing task vectors ...")
+            _normalize_task_vectors(model, adapter_names)
+
         model.add_weighted_adapter(
             adapters=adapter_names,
             weights=weights,
@@ -111,6 +116,12 @@ def load_model_and_processor(args, accelerator):
             density=args.lora_merge_density,
         )
         model.set_adapter("merged_adapter")
+
+        # ── Optional: per-scope lambda scaling after merging ──────────────────
+        scope_lambda = getattr(args, "scope_lambda", None)
+        if scope_lambda:
+            accelerator.print(f"[merge] Applying scope lambda: {scope_lambda} ...")
+            _apply_scope_lambda(model, "merged_adapter", scope_lambda)
 
     accelerator.print("Merging LoRA weights into base model ...")
     model = model.merge_and_unload()
@@ -412,7 +423,7 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         clinical_metrics = compute_clinical_metrics(
             ground_truths, predictions, all_path_labels
         )
-        print(f"\n  Clinical macro-F1:  {clinical_metrics['macro_clinical_f1']:.4f}")
+        print(f"\n  Balanced accuracy:  {clinical_metrics['balanced_accuracy']:.4f}")
         print(f"  Normal   accuracy:  {clinical_metrics['normal_accuracy']:.4f}"
               f"  (n={clinical_metrics['n_normal']})")
         print(f"  Abnormal accuracy:  {clinical_metrics['abnormal_accuracy']:.4f}"
@@ -488,12 +499,14 @@ if __name__ == "__main__":
         args.lora_path = lora_cfg if isinstance(lora_cfg, list) else [lora_cfg]
 
     # ── Resolve merge algorithm params (CLI overrides config) ─────────────────
-    args.combination_type   = args.combination_type   or config.get("lora_merge_combination_type", "linear")
-    args.lora_merge_density = args.lora_merge_density if args.lora_merge_density is not None \
-                              else config.get("lora_merge_density", 0.2)
+    args.combination_type      = args.combination_type   or config.get("lora_merge_combination_type", "linear")
+    args.lora_merge_density    = args.lora_merge_density if args.lora_merge_density is not None \
+                                 else config.get("lora_merge_density", 0.2)
     if args.lora_merge_weights is None:
         cfg_weights = config.get("lora_merge_weights")
         args.lora_merge_weights = cfg_weights  # None means equal weights; resolved in load_model
+    args.normalize_task_vectors = config.get("lora_normalize_task_vectors", False)
+    args.scope_lambda           = config.get("lora_scope_lambda")        # None → skip
 
     # ── Dataset + paths ───────────────────────────────────────────────────────
     args.dataset_name   = args.dataset_name   or config.get("dataset_name", "Hemorrhage")
@@ -513,8 +526,12 @@ if __name__ == "__main__":
     accelerator.wait_for_everyone()
 
     # ── Video folder (scoped by merge tag so runs don't share temp files) ─────
+    # dataset_name MUST be part of the tag: concurrent jobs for different datasets
+    # use the same adapter paths and combination_type, so without it they land in
+    # the same directory and cleanup_video_dirs from the first job to finish
+    # deletes temp files the other job is still reading.
     adapter_tags = "_".join(_extract_lora_tag(p) for p in args.lora_path)
-    merge_tag    = f"{args.combination_type}_{adapter_tags}"
+    merge_tag    = f"{args.combination_type}_{args.dataset_name}_{adapter_tags}"
     video_folder = args.video_folder or config.get("video_folder")
     video_folder = os.path.abspath(os.path.expanduser(
         os.path.join(video_folder, merge_tag)

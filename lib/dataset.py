@@ -193,6 +193,7 @@ def pad_slice_to_square(slice2d: np.ndarray, pad_value: float = 0) -> np.ndarray
     """
     h, w = slice2d.shape
     if h == w:
+        # print("No padding required.")
         return slice2d
     if h < w:
         total_pad = w - h
@@ -230,7 +231,9 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
         List of PIL.Image (RGB not required; grayscale images).
     """
     images = []
+    black_slice_numbers = {}
     for path in file_list:
+        black_slice_numbers[path.split('/')[-1]] = []
         if not os.path.exists(path):
             continue
         try:
@@ -259,46 +262,52 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
                 slice_ = pad_slice_to_square(slice_, pad_value=0)
                 # Skip black slices
                 if is_black_slice(slice_):
+                    black_slice_numbers[path.split('/')[-1]].append(k)
                     continue
                 images.append(Image.fromarray(slice_))
         
         elif img.ndim == 4:
-            H, W, D, C = img.shape
+            # Skipping At ucsf we mostly see these sequences in pre-op tumor protocols 
+            # (specific white matter tracts are extracted techs and used by neurosurgery for surgical planning) 
+            # and in tbi protocols (but sequences are only for research use)
+            continue
+            # H, W, D, C = img.shape
 
-            # Iterate over channels
-            for c in range(C):
-                channel_img = img[..., c]
+            # # Iterate over channels
+            # for c in range(C):
+            #     channel_img = img[..., c]
 
-                # Find the smallest dimension
-                smallest_dim_index = np.argmin(channel_img.shape)
+            #     # Find the smallest dimension
+            #     smallest_dim_index = np.argmin(channel_img.shape)
                 
-                # Move the smallest dimension to the end
-                new_axes_order = [i for i in range(channel_img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
-                channel_img = np.transpose(channel_img, axes=new_axes_order)
+            #     # Move the smallest dimension to the end
+            #     new_axes_order = [i for i in range(channel_img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
+            #     channel_img = np.transpose(channel_img, axes=new_axes_order)
                 
-                # Normalize each channel
-                img_min, img_max = channel_img.min(), channel_img.max()
-                if img_max > img_min:
-                    channel_img = 255 * (channel_img - img_min) / (img_max - img_min)
-                else:
-                    channel_img = channel_img * 0
+            #     # Normalize each channel
+            #     img_min, img_max = channel_img.min(), channel_img.max()
+            #     if img_max > img_min:
+            #         channel_img = 255 * (channel_img - img_min) / (img_max - img_min)
+            #     else:
+            #         channel_img = channel_img * 0
                 
-                # Append slices to list
-                for k in range(channel_img.shape[-1]):
-                    slice_ = channel_img[..., k].astype(np.uint8)
+            #     # Append slices to list
+            #     for k in range(channel_img.shape[-1]):
+            #         slice_ = channel_img[..., k].astype(np.uint8)
                     
-                    # We pad slice to square
-                    slice_ = pad_slice_to_square(slice_, pad_value=0)
+            #         # We pad slice to square
+            #         slice_ = pad_slice_to_square(slice_, pad_value=0)
                     
-                    # Skip black slices
-                    if is_black_slice(slice_):
-                        continue
-                    images.append(Image.fromarray(slice_))
+            #         # Skip black slices
+            #         if is_black_slice(slice_):
+            #             black_slice_numbers[path.split('/')[-1]].append(k)
+            #             continue
+            #         images.append(Image.fromarray(slice_))
         else:
             slice_ = img.astype(np.uint8)
             if not is_black_slice(slice_):
                 images.append(Image.fromarray(slice_))
-    return images
+    return images, black_slice_numbers
 
 
 # =============================================================================
@@ -331,7 +340,7 @@ class RadiologyDataset(Dataset):
         # Define all possible modalities once
         self.ALL_MODALITIES = [
             "T1", "T1CE", "T2", "FLAIR", "T2_STAR", "SWI", 
-            "DWI", "DTI", "Diffusion", "ADC",
+            # "DWI", "DTI", "Diffusion", "ADC",
             "BSSFP", "DCE_PITUITARY", "FIELDMAP",
             "MRA", "MRV", "PD",
             "REFORMAT", "UNKNOWN_DIAGNOSTIC"
@@ -386,7 +395,7 @@ class RadiologyDataset(Dataset):
         """Load NIfTIs for a modality and return list of volume (list of PIL) per file."""
         imgs = []
         for path in file_list:
-            vol_images = aggregate_images([path])
+            vol_images, _ = aggregate_images([path])
             if vol_images:
                 imgs.append(vol_images)
         return imgs
