@@ -2,7 +2,7 @@
 # =============================================================================
 seed: 42
 dataset_name: 'Hemorrhage'
-experiment_name: 'experiment_B'
+experiment_name: 'experiment_D'
 
 # =============================================================================
 # Model
@@ -15,8 +15,8 @@ model_id: "Qwen/Qwen3.5-4B"
 use_lora: True
 
 lora_path: [
-  'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-200',
-  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-200',
+  'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-300',
+  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-800',
   'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/checkpoint-300',
 ]
 

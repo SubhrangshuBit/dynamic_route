@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "Hemorrhage"
-experiment_name: 'experiment_B'
+dataset_name: "FrontalAtrophy"
+experiment_name: 'experiment_D'
 
 # =============================================================================
 # Model

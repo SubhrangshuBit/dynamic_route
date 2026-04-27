@@ -82,10 +82,10 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "zero_shot" "WhiteMatterHyperintensity"
-# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-100"
-# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-300"
-# submit "experiment_A" "WhiteMatterHyperintensity" "checkpoint-400"
+# submit "zero_shot" "WhiteMatterHyperintensity"
+submit "experiment_D" "FrontalAtrophy" "checkpoint-100"
+submit "experiment_D" "FrontalAtrophy" "checkpoint-200"
+submit "experiment_D" "FrontalAtrophy" "checkpoint-300"
 
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do

@@ -35,6 +35,7 @@ from utils.video import images_to_video, load_video_with_metadata, select_slices
 # Memory helpers
 # =============================================================================
 
+
 def _maybe_gc_and_empty_cuda():
     gc.collect()
     if torch.cuda.is_available():
@@ -60,17 +61,18 @@ def _compute_focal_loss(logits: torch.Tensor, labels: torch.Tensor, gamma: float
     """
     B, T, V = logits.shape
     shift_logits = logits[..., :-1, :].contiguous().view(-1, V)  # (B*(T-1), V)
-    shift_labels = labels[..., 1:].contiguous().view(-1)          # (B*(T-1),)
-    ce           = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100, reduction="none")
-    p_t          = torch.exp(-ce)                                  # confidence on correct token
+    shift_labels = labels[..., 1:].contiguous().view(-1)  # (B*(T-1),)
+    ce = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100, reduction="none")
+    p_t = torch.exp(-ce)  # confidence on correct token
     focal_weight = (1.0 - p_t) ** gamma
-    valid        = (shift_labels != -100).float()
+    valid = (shift_labels != -100).float()
     return (focal_weight * ce * valid).sum() / valid.sum().clamp(min=1)
 
 
 # =============================================================================
 # Video content building
 # =============================================================================
+
 
 def build_video_content(example, sample_key, context, num_slice, img_size, video_folder, temporal_merge_size):
     """
@@ -89,13 +91,12 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
     Returns:
         (content_chunks, video_paths, video_metadata)
     """
-    modality_keys, volumes_per_modality = select_slices(
-        sample=example, sample_key=sample_key, num_slice=num_slice
-    )
+    modality_keys, volumes_per_modality = select_slices(sample=example, sample_key=sample_key, num_slice=num_slice)
     if not modality_keys:
         return (
             [{"type": "text", "text": f"{context}\nMRI Study:\n- Available MR sequences: none.\n"}],
-            [], [],
+            [],
+            [],
         )
     if len(modality_keys) != len(volumes_per_modality):
         min_len = min(len(modality_keys), len(volumes_per_modality))
@@ -134,6 +135,7 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
 # MRI Video Dataset
 # =============================================================================
 
+
 class MRIVideoDataset(Dataset):
     """
     Wraps a RadiologyDataset, building per-sample videos in __getitem__.
@@ -151,9 +153,7 @@ class MRIVideoDataset(Dataset):
         self.num_slice = config.get("num_slice")
         self.img_size = config.get("img_size")
         self.temporal_merge_size = config.get("temporal_merge_size", 8)
-        self.video_folder = config.get("video_folder", "/tmp").format(
-            dataset_name=config.get("dataset_name")
-        )
+        self.video_folder = config.get("video_folder", "/tmp").format(dataset_name=config.get("dataset_name"))
         os.makedirs(self.video_folder, exist_ok=True)
 
     def __len__(self):
@@ -203,12 +203,12 @@ class MRIVideoDataset(Dataset):
 # Class imbalance utilities
 # =============================================================================
 
+
 def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_counts=None):
     """Compute inverse-frequency class weights from dataset labels."""
     clean_labels = [ans if ans in answer_options else answer_options[0] for ans in labels]
     counts = (
-        Counter({opt: global_counts.get(opt, 0) for opt in answer_options})
-        if global_counts else Counter(clean_labels)
+        Counter({opt: global_counts.get(opt, 0) for opt in answer_options}) if global_counts else Counter(clean_labels)
     )
     total = sum(counts.values()) or len(clean_labels)
     n_cls = len(answer_options)
@@ -244,11 +244,11 @@ class _FilteredWandbCallback(WandbCallback):
         remapped_logs = {}
         for key, val in (logs or {}).items():
             # Mapping evaluation logs
-            if key.startswith('eval_'):
-                remapped_logs[key.replace('eval_', 'eval/')] = val
+            if key.startswith("eval_"):
+                remapped_logs[key.replace("eval_", "eval/")] = val
             # Mapping training logs
             else:
-                remapped_logs[f'train/{key}'] = val
+                remapped_logs[f"train/{key}"] = val
 
         if remapped_logs:
             remapped_logs["train/global_step"] = state.global_step
@@ -258,6 +258,7 @@ class _FilteredWandbCallback(WandbCallback):
 # =============================================================================
 # Trainer setup
 # =============================================================================
+
 
 def trainer_loader(
     config,
@@ -320,12 +321,12 @@ def trainer_loader(
             do_sample_frames=False,
         )
         mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants)
-        batch["raw_texts"]        = texts
-        batch["answer_label"]     = [ex["answer_label"] for ex in examples]
-        batch["path_label"]       = [ex.get("path_label", "") for ex in examples]
-        batch["question_type"]    = [ex.get("question_type", "") for ex in examples]
+        batch["raw_texts"] = texts
+        batch["answer_label"] = [ex["answer_label"] for ex in examples]
+        batch["path_label"] = [ex.get("path_label", "") for ex in examples]
+        batch["question_type"] = [ex.get("question_type", "") for ex in examples]
         batch["question_type_id"] = [ex.get("question_type_id", -1) for ex in examples]
-        batch["_temp_dir"]        = tmpdir
+        batch["_temp_dir"] = tmpdir
         return batch
 
     if labels is None:
@@ -352,6 +353,7 @@ def trainer_loader(
             if self._sampler is None:
                 return super().get_train_dataloader()
             from torch.utils.data import DataLoader
+
             return DataLoader(
                 self.train_dataset,
                 batch_size=self.args.per_device_train_batch_size,
@@ -363,13 +365,14 @@ def trainer_loader(
 
         def log(self, logs, *args, **kwargs):
             """Augment eval logs with QA metrics and print a readable summary."""
-            is_main = (not self.args.local_rank or self.args.local_rank in (-1, 0))
+            is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
 
             if "eval_loss" in logs and is_main:
                 eval_loss = logs["eval_loss"]
                 if self._eval_preds:
                     qa_overall, qa_summary = compute_qa_metrics(
-                        self._eval_labels, self._eval_preds,
+                        self._eval_labels,
+                        self._eval_preds,
                         question_type_ids=self._eval_qtype_ids,
                         question_types=self._eval_qtypes,
                     )
@@ -378,9 +381,11 @@ def trainer_loader(
                         for qt, info in qa_summary.get("per_type", {}).items()
                         for m in ("accuracy", "macro_f1")
                     }
-                    clinical = compute_clinical_metrics(
-                        self._eval_labels, self._eval_preds, self._eval_path_labels
-                    ) if self._eval_path_labels else {}
+                    clinical = (
+                        compute_clinical_metrics(self._eval_labels, self._eval_preds, self._eval_path_labels)
+                        if self._eval_path_labels
+                        else {}
+                    )
                     logs = {
                         **logs,
                         "eval_accuracy": qa_overall["accuracy"],
@@ -388,31 +393,38 @@ def trainer_loader(
                         **per_type_metrics,
                         # Clinical metrics expose majority-class collapse invisible to
                         # formatted-answer accuracy on imbalanced datasets.
-                        **{f"eval_clinical_{k}": v for k, v in clinical.items()
-                           if isinstance(v, float)},
+                        **{f"eval_clinical_{k}": v for k, v in clinical.items() if isinstance(v, float)},
                     }
                     print(f"\n{'=' * 80}")
-                    print(f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}")
+                    print(
+                        f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}"
+                    )
                     print(f"  Accuracy: {qa_overall['accuracy']:.4f}  |  Macro-F1: {qa_overall['macro_f1']:.4f}")
                     if clinical:
-                        print(f"  Balanced accuracy: {clinical.get('balanced_accuracy', 0):.4f}"
-                              f"  (Normal acc={clinical.get('normal_accuracy', 0):.4f}"
-                              f"  Abnormal acc={clinical.get('abnormal_accuracy', 0):.4f}"
-                              f"  n_abn={clinical.get('n_abnormal', 0)})")
+                        print(
+                            f"  Balanced accuracy: {clinical.get('balanced_accuracy', 0):.4f}"
+                            f"  (Normal acc={clinical.get('normal_accuracy', 0):.4f}"
+                            f"  Abnormal acc={clinical.get('abnormal_accuracy', 0):.4f}"
+                            f"  n_abn={clinical.get('n_abnormal', 0)})"
+                        )
                     for qt, info in qa_summary.get("per_type", {}).items():
-                        print(f"  type {str(qt):>35s}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}")
+                        print(
+                            f"  type {str(qt):>35s}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}"
+                        )
                     print("=" * 80)
                 else:
                     print(f"\n{'=' * 80}")
-                    print(f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}")
+                    print(
+                        f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}"
+                    )
                     print("=" * 80)
             super().log(logs, *args, **kwargs)
 
         def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
-            raw_texts        = inputs.pop("raw_texts", None)
-            answer_label     = inputs.pop("answer_label", None)
-            path_label       = inputs.pop("path_label", None)
-            question_type    = inputs.pop("question_type", None)
+            raw_texts = inputs.pop("raw_texts", None)
+            answer_label = inputs.pop("answer_label", None)
+            path_label = inputs.pop("path_label", None)
+            question_type = inputs.pop("question_type", None)
             question_type_id = inputs.pop("question_type_id", None)
             inputs.pop("_temp_dir", None)
 
@@ -421,9 +433,7 @@ def trainer_loader(
                 # Focal loss focuses gradient on hard/uncertain tokens, reducing the
                 # model's ability to coast on majority-class shortcuts.  Falls back to
                 # the model's standard CE loss when focal_gamma == 0 (default).
-                if (self._focal_gamma > 0
-                        and outputs.logits is not None
-                        and inputs.get("labels") is not None):
+                if self._focal_gamma > 0 and outputs.logits is not None and inputs.get("labels") is not None:
                     loss = _compute_focal_loss(outputs.logits, inputs["labels"], self._focal_gamma)
                 else:
                     loss = outputs.loss
@@ -437,8 +447,8 @@ def trainer_loader(
                 )
                 raise RuntimeError()
 
-            is_logging_step = (self.state.global_step % self.args.logging_steps == 0)
-            is_main = (not self.args.local_rank or self.args.local_rank in (-1, 0))
+            is_logging_step = self.state.global_step % self.args.logging_steps == 0
+            is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
 
             if is_logging_step and is_main:
                 labels_t = inputs.get("labels")
@@ -447,9 +457,7 @@ def trainer_loader(
                     pred_ids = outputs.logits[:, :-1, :].argmax(dim=-1)
                     mask = labels_t[0, 1:] != -100
                     if mask.any():
-                        decoded = self.processing_class.decode(
-                            pred_ids[0][mask].tolist(), skip_special_tokens=False
-                        )
+                        decoded = self.processing_class.decode(pred_ids[0][mask].tolist(), skip_special_tokens=False)
                         pretty_print_qa(
                             prompt_text=raw_texts[0],
                             model_output=decoded,
@@ -466,11 +474,13 @@ def trainer_loader(
                         mask = labels_t[i, 1:] != -100
                         decoded = (
                             re.sub(
-                                r'<think>.*?</think>', '',
+                                r"<think>.*?</think>",
+                                "",
                                 self.processing_class.decode(pred_ids[i][mask].tolist(), skip_special_tokens=True),
                                 flags=re.DOTALL,
                             ).strip()
-                            if mask.any() else ""
+                            if mask.any()
+                            else ""
                         )
                         self._eval_preds.append(decoded)
                         self._eval_labels.append(lbl)
@@ -507,21 +517,20 @@ def trainer_loader(
             is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
             if self._eval_preds and is_main:
                 qa_overall, _ = compute_qa_metrics(
-                    self._eval_labels, self._eval_preds,
+                    self._eval_labels,
+                    self._eval_preds,
                     question_type_ids=self._eval_qtype_ids,
                     question_types=self._eval_qtypes,
                 )
                 metrics["eval_accuracy"] = qa_overall["accuracy"]
                 metrics["eval_macro_f1"] = qa_overall["macro_f1"]
                 if self._eval_path_labels:
-                    clinical = compute_clinical_metrics(
-                        self._eval_labels, self._eval_preds, self._eval_path_labels
-                    )
+                    clinical = compute_clinical_metrics(self._eval_labels, self._eval_preds, self._eval_path_labels)
                     # Key must match what log() writes to log_history so that
                     # load_best_model_at_end and EarlyStoppingCallback can find it.
                     metrics["eval_clinical_balanced_accuracy"] = clinical["balanced_accuracy"]
-                    metrics["eval_abnormal_accuracy"]          = clinical["abnormal_accuracy"]
-                    metrics["eval_normal_accuracy"]            = clinical["normal_accuracy"]
+                    metrics["eval_abnormal_accuracy"] = clinical["abnormal_accuracy"]
+                    metrics["eval_normal_accuracy"] = clinical["normal_accuracy"]
             _maybe_gc_and_empty_cuda()
             return metrics
 
@@ -598,6 +607,7 @@ def trainer_loader(
 # =============================================================================
 # K-Fold cross validation
 # =============================================================================
+
 
 def kfold_trainer_loader(config, processor, dataset, labels, task, num_training_epoch, n_splits: int = 5):
     """

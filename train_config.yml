@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "Hemorrhage"
-experiment_name: 'experiment_C'
+dataset_name: "TemporalAtrophy"
+experiment_name: 'experiment_D1'
 
 # =============================================================================
 # Model
@@ -28,6 +28,8 @@ lora_rank_pattern:
   '.*visual_merger\.mlp\..*': 8
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
+  # LM linear-attention projections (GatedDeltaNet layers)
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 lora_alpha_pattern:
   # Vision encoder attention
   '.*visual\.blocks\..*\.attn\.qkv.*': 16
@@ -35,6 +37,8 @@ lora_alpha_pattern:
   '.*visual_merger\.mlp\..*': 16
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
+  # LM linear-attention projections (GatedDeltaNet layers)
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
 
 # Top-k layer selection for LoRA adapters
 # lora_top_k_algo: algorithm to choose which layers receive adapters.
@@ -42,8 +46,9 @@ lora_alpha_pattern:
 #   "random" – randomly sample lora_top_k modules without replacement.
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
-lora_top_k_algo: "all"
-# lora_top_k: null
+lora_top_k_algo: "top-grads"
+lora_top_k: 5
+lora_attr_path: "dataset/attributions/attr_results.pt"
 
 # Focal loss: reduces the model's ability to exploit majority-class shortcuts
 # by down-weighting easy (high-confidence) tokens.
@@ -70,6 +75,11 @@ lora_target_modules:
   - "model.language_model.layers.*.self_attn.k_proj"
   - "model.language_model.layers.*.self_attn.v_proj"
   - "model.language_model.layers.*.self_attn.o_proj"
+
+  # Stage 3 — LM linear-attention layers (GatedDeltaNet; all non-full-attention layers).
+  # in_proj_qkv is the fused Q/K/V projection; out_proj is the output projection.
+  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
+  - "model.language_model.layers.*.linear_attn.out_proj"
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
@@ -106,6 +116,7 @@ train_batch_size: 1
 train_max_len: 16384
 num_training_epoch: 3
 dataloader_num_workers: 6
+attn_implementation: "flash_attention_2"
 
 # Optimizer
 optim: "adamw_torch"
