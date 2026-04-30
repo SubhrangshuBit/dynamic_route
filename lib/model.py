@@ -157,6 +157,7 @@ def _select_top_k_modules(
             normal = df[df.disease == "Normal"].set_index("layer")["value"]
             normal_values = df["layer"].map(normal)
             df["grad_ratio"] = df["value"] / (normal_values + df["layer"].map(normal))
+            # NOTE: Returns the set of top-k max and min gradient ratio
             return set(
                 df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist()
             ) | set(df[df.disease == disease].sort_values("grad_ratio", ascending=False).tail(k)["layer"].tolist())

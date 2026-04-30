@@ -73,4 +73,4 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "experiment_D1" "TemporalAtrophy"
+submit "experiment_D10" "Hemorrhage"
