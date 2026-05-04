@@ -27,17 +27,17 @@ EXP_B_LORA_PATHS=(
     "save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-200"
 )
 
-EXP_D_LORA_PATHS=(
-    "save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300"
-    "save_folder/checkpoints/experiment_D/TemporalAtrophy/checkpoint-800"
-    "save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300"
-)
+# EXP_D_LORA_PATHS=(
+#     "save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300"
+#     "save_folder/checkpoints/experiment_D/TemporalAtrophy/checkpoint-800"
+#     "save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300"
+# )
 
-EXP_D1_LORA_PATHS=(
-    "save_folder/checkpoints/experiment_D1/Hemorrhage/checkpoint-600"
-    "save_folder/checkpoints/experiment_D1/TemporalAtrophy/checkpoint-500"
-    "save_folder/checkpoints/experiment_D1/FrontalAtrophy/checkpoint-300"
-)
+# EXP_D1_LORA_PATHS=(
+#     "save_folder/checkpoints/experiment_D1/Hemorrhage/checkpoint-600"
+#     "save_folder/checkpoints/experiment_D1/TemporalAtrophy/checkpoint-500"
+#     "save_folder/checkpoints/experiment_D1/FrontalAtrophy/checkpoint-300"
+# )
 
 # ── Submission helper ─────────────────────────────────────────────────────────
 # submit_merge <experiment> <combination_type> <eval_dataset> <lora_path...>
@@ -117,13 +117,10 @@ EOF
 
 # ── Submit jobs ───────────────────────────────────────────────────────────────
 DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)
-ALGORITHMS=(linear)
+ALGORITHMS=(ties)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        # submit_merge "experiment_A" "$algo" "$ds" "${EXP_A_LORA_PATHS[@]}"
-        submit_merge "experiment_B" "$algo" "$ds" "${EXP_D1_LORA_PATHS[@]}"
-        # submit_merge "experiment_C" "$algo" "$ds" "${EXP_C_LORA_PATHS[@]}"
-        # submit_merge "experiment_D" "$algo" "$ds" "${EXP_D_LORA_PATHS[@]}"
+        submit_merge "experiment_B" "$algo" "$ds" "${EXP_B_LORA_PATHS[@]}"
     done
 done
