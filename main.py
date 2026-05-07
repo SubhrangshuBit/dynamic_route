@@ -19,14 +19,14 @@ def main(config):
     """Run the training pipeline."""
     dataset_name = config.get("dataset_name")
     train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
-    val_dataset_path   = config.get("val_dataset_path").format(dataset_name=dataset_name)
+    val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
     num_training_epoch = config.get("num_training_epoch")
     task = config.get("task")
 
     print("Starting training...")
     model, processor = load_model(config)
 
-    dataset      = load_dataset(train_dataset_path, config, processor)
+    dataset = load_dataset(train_dataset_path, config, processor)
     eval_dataset = load_dataset(val_dataset_path, config, processor)
 
     use_kfold = config.get("use_kfold", False)
@@ -72,6 +72,7 @@ if __name__ == "__main__":
     dataset_name = config.get("dataset_name")
 
     import wandb
+
     wandb.init(
         project=config.get("wandb_project", "dynamic_route"),
         name=config.get("wandb_run_name", dataset_name),

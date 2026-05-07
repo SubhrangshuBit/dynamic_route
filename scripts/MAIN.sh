@@ -27,11 +27,11 @@ submit() {
         -o  "${log_dir}/${job_name}.\$JOB_ID.out" \
         -e  "${log_dir}/${job_name}.\$JOB_ID.err" \
         -P  vkolagrp \
-        -pe omp 8 \
+        -pe omp 16 \
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=48G \
-        -l  h_rt=6:00:00 \
+        -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -63,8 +63,7 @@ echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=\$NUM_GPUS"
 accelerate launch \\
   --num_processes \$NUM_GPUS \\
   --num_machines 1 \\
-  --gpu_ids "\$CUDA_VISIBLE_DEVICES" \\
-  --mixed_precision bf16 \
+  --mixed_precision bf16 \\
   --deepspeed_config_file configs/ds_config.json \\
   main.py
 EOF
@@ -73,4 +72,4 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "experiment_D10" "Hemorrhage"
+submit "ablation_K15" "TemporalAtrophy"

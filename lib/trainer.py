@@ -7,6 +7,7 @@ for vision-language QA fine-tuning.
 import gc
 import os
 import re
+import shutil
 import tempfile
 from collections import Counter
 
@@ -17,7 +18,7 @@ import numpy as np
 import torch
 from sklearn.model_selection import StratifiedKFold
 from torch.utils.data import Dataset, Subset, WeightedRandomSampler
-from transformers import Trainer, TrainingArguments, EarlyStoppingCallback
+from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
 from transformers.integrations import WandbCallback
 
 from lib.model import load_model
@@ -29,7 +30,6 @@ from utils.io import (
 )
 from utils.metrics import compute_qa_metrics, compute_clinical_metrics
 from utils.video import images_to_video, load_video_with_metadata, select_slices
-
 
 # =============================================================================
 # Memory helpers
@@ -256,6 +256,63 @@ class _FilteredWandbCallback(WandbCallback):
 
 
 # =============================================================================
+# Top-k checkpoint management
+# =============================================================================
+
+
+class _TopKCheckpointCallback(TrainerCallback):
+    """
+    Keep only the top-k checkpoints ranked by an evaluation metric.
+
+    The HuggingFace Trainer's built-in save_total_limit retains the *most
+    recent* N checkpoints (plus the current best). This callback instead
+    retains the *best-scoring* k checkpoints and deletes every checkpoint
+    that falls outside that set immediately after it is saved.
+
+    The current best_model_checkpoint (tracked by the Trainer for
+    load_best_model_at_end) is never deleted even if it somehow ends up
+    outside the top-k window, because by definition the top-1 entry is
+    always the best.
+    """
+
+    def __init__(self, metric_name: str, k: int = 3, greater_is_better: bool = True):
+        self.metric_name = metric_name
+        self.k = k
+        self.greater_is_better = greater_is_better
+        self._tracked: list = []  # [(score, checkpoint_path), ...]
+
+    def on_save(self, args, state, control, **kwargs):
+        if not state.is_world_process_zero:
+            return
+
+        # Find the most recent eval log entry that contains the metric.
+        metric_val = None
+        for entry in reversed(state.log_history):
+            if self.metric_name in entry:
+                metric_val = entry[self.metric_name]
+                break
+        if metric_val is None:
+            return
+
+        ckpt_path = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
+        if not os.path.isdir(ckpt_path):
+            return
+
+        self._tracked.append((metric_val, ckpt_path))
+        # Sort best-first.
+        self._tracked.sort(key=lambda x: x[0], reverse=self.greater_is_better)
+
+        while len(self._tracked) > self.k:
+            score, worst_path = self._tracked.pop()
+            if os.path.isdir(worst_path):
+                shutil.rmtree(worst_path)
+                print(
+                    f"[TopKCheckpoint] Removed {os.path.basename(worst_path)}"
+                    f" (score={score:.4f}, outside top-{self.k} for {self.metric_name})"
+                )
+
+
+# =============================================================================
 # Trainer setup
 # =============================================================================
 
@@ -386,15 +443,15 @@ def trainer_loader(
                         if self._eval_path_labels
                         else {}
                     )
-                    logs = {
-                        **logs,
+                    # Update in-place so the same dict object that super().evaluate()
+                    # passes to on_evaluate (and EarlyStoppingCallback) already
+                    # contains these metrics when the callback fires.
+                    logs.update({
                         "eval_accuracy": qa_overall["accuracy"],
                         "eval_macro_f1": qa_overall["macro_f1"],
                         **per_type_metrics,
-                        # Clinical metrics expose majority-class collapse invisible to
-                        # formatted-answer accuracy on imbalanced datasets.
                         **{f"eval_clinical_{k}": v for k, v in clinical.items() if isinstance(v, float)},
-                    }
+                    })
                     print(f"\n{'=' * 80}")
                     print(
                         f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}"
@@ -515,7 +572,7 @@ def trainer_loader(
             # load_best_model_at_end / metric_for_best_model="eval_accuracy" works
             # correctly (the base Trainer only knows about eval_loss).
             is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
-            if self._eval_preds and is_main:
+            if self._eval_preds:
                 qa_overall, _ = compute_qa_metrics(
                     self._eval_labels,
                     self._eval_preds,
@@ -562,9 +619,16 @@ def trainer_loader(
         save_steps=config.get("save_steps"),
         save_strategy=config.get("save_strategy"),
         save_only_model=config.get("save_only_model"),
-        save_total_limit=config.get("save_total_limit"),
+        # save_total_limit is intentionally omitted here; _TopKCheckpointCallback
+        # manages retention of the best-k checkpoints and deletes the rest
+        # immediately after each save.  The Trainer's own limit would instead
+        # keep the most-recent N, which is the wrong ordering criterion.
         eval_strategy="steps" if has_eval else "no",
-        eval_steps=20 if has_eval else None,
+        # Align eval cadence with save cadence so every saved checkpoint has a
+        # corresponding eval metric.  With eval_steps < save_steps the best eval
+        # could fall between two saves, making load_best_model_at_end unable to
+        # restore it (no checkpoint exists at that step).
+        eval_steps=config.get("save_steps", 100) if has_eval else None,
         load_best_model_at_end=has_eval,
         # Prefer balanced_accuracy (catches majority-class collapse) when path_labels
         # are available; fall back to eval_accuracy otherwise.  Both are injected into
@@ -589,6 +653,14 @@ def trainer_loader(
     if has_eval:
         early_stopping_patience = config.get("early_stopping_patience", 5)
         callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))
+        top_k = config.get("save_total_limit", 3)
+        callbacks.append(
+            _TopKCheckpointCallback(
+                metric_name=best_metric,
+                k=top_k,
+                greater_is_better=True,
+            )
+        )
 
     return QATrainer(
         model=model,

@@ -34,7 +34,7 @@ submit() {
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=48G \
-        -l  h_rt=2:00:00 \
+        -l  h_rt=3:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -83,9 +83,18 @@ EOF
 
 # == CUSTOM submit JOBS ========================================================
 # submit "zero_shot" "WhiteMatterHyperintensity"
-submit "experiment_D" "FrontalAtrophy" "checkpoint-100"
-submit "experiment_D" "FrontalAtrophy" "checkpoint-200"
-submit "experiment_D" "FrontalAtrophy" "checkpoint-300"
+
+submit "ablation_K7" "Hemorrhage" "checkpoint-500"
+submit "ablation_K7" "Hemorrhage" "checkpoint-520"
+submit "ablation_K7" "Hemorrhage" "checkpoint-620"
+
+submit "ablation_K7" "TemporalAtrophy" "checkpoint-280"
+submit "ablation_K7" "TemporalAtrophy" "checkpoint-320"
+submit "ablation_K7" "TemporalAtrophy" "checkpoint-360"
+
+submit "ablation_K7" "FrontalAtrophy" "checkpoint-460"
+submit "ablation_K7" "FrontalAtrophy" "checkpoint-560"
+submit "ablation_K7" "FrontalAtrophy" "checkpoint-640"
 
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do

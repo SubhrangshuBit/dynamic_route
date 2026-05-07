@@ -21,11 +21,11 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 #     "save_folder/checkpoints/experiment_A/FrontalAtrophy/checkpoint-300"
 # )
 
-EXP_B_LORA_PATHS=(
-    "save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-300"
-    "save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-200"
-    "save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-200"
-)
+# EXP_B_LORA_PATHS=(
+#     "save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-300"
+#     "save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-200"
+#     "save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-200"
+# )
 
 # EXP_D_LORA_PATHS=(
 #     "save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300"
@@ -33,11 +33,11 @@ EXP_B_LORA_PATHS=(
 #     "save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300"
 # )
 
-# EXP_D1_LORA_PATHS=(
-#     "save_folder/checkpoints/experiment_D1/Hemorrhage/checkpoint-600"
-#     "save_folder/checkpoints/experiment_D1/TemporalAtrophy/checkpoint-500"
-#     "save_folder/checkpoints/experiment_D1/FrontalAtrophy/checkpoint-300"
-# )
+ABLATE_K7_LORA_PATHS=(
+    "save_folder/checkpoints/ablation_K7/Hemorrhage/checkpoint-620"
+    "save_folder/checkpoints/ablation_K7/TemporalAtrophy/checkpoint-360"
+    "save_folder/checkpoints/ablation_K7/FrontalAtrophy/checkpoint-640"
+)
 
 # ── Submission helper ─────────────────────────────────────────────────────────
 # submit_merge <experiment> <combination_type> <eval_dataset> <lora_path...>
@@ -65,7 +65,7 @@ submit_merge() {
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=48G \
-        -l  h_rt=2:00:00 \
+        -l  h_rt=3:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -117,10 +117,10 @@ EOF
 
 # ── Submit jobs ───────────────────────────────────────────────────────────────
 DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)
-ALGORITHMS=(ties)
+ALGORITHMS=(linear ties)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "experiment_B" "$algo" "$ds" "${EXP_B_LORA_PATHS[@]}"
+        submit_merge "ablation_K7" "$algo" "$ds" "${ABLATE_K7_LORA_PATHS[@]}"
     done
 done
