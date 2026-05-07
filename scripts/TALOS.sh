@@ -28,7 +28,7 @@ submit() {
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=80G \
-        -l  h_rt=24:00:00 \
+        -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -69,13 +69,14 @@ EOF
 }
 
 # == Parse arguments and submit ================================================
-case "${1:-Hemorrhage}" in
-    --all)
-        submit "Hemorrhage"
-        submit "TemporalAtrophy"
-        submit "FrontalAtrophy"
-        ;;
-    *)
-        submit "${1:-Hemorrhage}"
-        ;;
-esac
+submit "Hemorrhage"
+# case "${1:-Hemorrhage}" in
+#     --all)
+#         submit "Hemorrhage"
+#         submit "TemporalAtrophy"
+#         submit "FrontalAtrophy"
+#         ;;
+#     *)
+#         submit "${1:-Hemorrhage}"
+#         ;;
+# esac

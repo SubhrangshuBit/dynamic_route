@@ -54,12 +54,9 @@ def _load_calibration_subset(calib_path: str, disease: str, config: dict, proces
     with open(calib_path) as f:
         raw_records: list[dict] = json.load(f)
 
-    id_to_disease = {
-        r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown")
-        for r in raw_records
-    }
+    id_to_disease = {r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown") for r in raw_records}
 
-    raw_ds   = RadiologyDataset(calib_path)
+    raw_ds = RadiologyDataset(calib_path)
     video_ds = MRIVideoDataset(raw_ds, config, processor)
 
     disease_indices: list[int] = []
@@ -96,14 +93,14 @@ def main(config: dict, score_only: bool = False) -> None:
     num_training_epoch = config["num_training_epoch"]
     task = config.get("task", "QA")
 
-    sparsity   = float(config.get("talos_sparsity", 0.9))
-    n_samples  = int(config.get("talos_n_samples", 64))
+    sparsity = float(config.get("talos_sparsity", 0.9))
+    n_samples = int(config.get("talos_n_samples", 64))
     calib_path = config.get("talos_calibration_path", "dataset/naccqa/NACC_ATTR_DATA.json")
-    mask_tmpl  = config.get(
+    mask_tmpl = config.get(
         "talos_mask_path",
         "dataset/talos_masks/{dataset_name}_weight_masks.pt",
     )
-    mask_path  = mask_tmpl.format(dataset_name=dataset_name)
+    mask_path = mask_tmpl.format(dataset_name=dataset_name)
 
     # ── Step 1: Compute or load masks ─────────────────────────────────────────
     # Only rank 0 computes and writes masks; other ranks wait, then load.
@@ -199,8 +196,12 @@ def main(config: dict, score_only: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", nargs="?", default="talos/talos_config.yml", help="Path to TALOS YAML config.")
-    parser.add_argument("--dataset_name", type=str, default=None,
-                        help="Override dataset_name from config (avoids shared-file races in qsub).")
+    parser.add_argument(
+        "--dataset_name",
+        type=str,
+        default=None,
+        help="Override dataset_name from config (avoids shared-file races in qsub).",
+    )
     parser.add_argument("--score-only", action="store_true", help="Only compute masks; skip training.")
     args = parser.parse_args()
 
