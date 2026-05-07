@@ -28,6 +28,7 @@ import sys
 import tempfile
 from collections import defaultdict
 
+import numpy as np
 import torch
 import yaml
 from torch.utils.data import Subset
@@ -130,11 +131,12 @@ def compute_weight_masks(
         param.requires_grad_(False)
 
     # Global threshold: mask = True for elements in bottom (1-sparsity) fraction.
-    all_values = torch.cat([s.flatten() for s in scores.values()])
-    threshold = torch.quantile(all_values.float(), sparsity)
+    # torch.quantile is limited to 2^24 elements; use numpy which has no such cap.
+    all_np = np.concatenate([s.flatten().float().cpu().numpy() for s in scores.values()])
+    threshold = float(np.quantile(all_np, sparsity))
     print(
         f"[score_weights] Global threshold at {sparsity:.0%} quantile: "
-        f"{threshold.item():.4e}  (over {all_values.numel():,} elements)"
+        f"{threshold:.4e}  (over {all_np.size:,} elements)"
     )
 
     masks: dict[str, torch.Tensor] = {}
