@@ -199,10 +199,14 @@ def main(config: dict, score_only: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", nargs="?", default="talos/talos_config.yml", help="Path to TALOS YAML config.")
+    parser.add_argument("--dataset_name", type=str, default=None,
+                        help="Override dataset_name from config (avoids shared-file races in qsub).")
     parser.add_argument("--score-only", action="store_true", help="Only compute masks; skip training.")
     args = parser.parse_args()
 
     config = load_config(args.config)
+    if args.dataset_name:
+        config["dataset_name"] = args.dataset_name
     seed_everything(config.get("seed", 42))
     dataset_name = config["dataset_name"]
 

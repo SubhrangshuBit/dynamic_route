@@ -57,15 +57,12 @@ export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 NUM_GPUS=\$(echo "\$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=\$NUM_GPUS"
 
-# Override dataset_name for this job.
-sed -i "s/^dataset_name:.*/dataset_name: \"${ds}\"/" talos/talos_config.yml
-
 accelerate launch \\
   --num_processes \$NUM_GPUS \\
   --num_machines 1 \\
   --mixed_precision bf16 \\
   --deepspeed_config_file configs/ds_config.json \\
-  talos/train_talos.py talos/talos_config.yml
+  talos/train_talos.py talos/talos_config.yml --dataset_name "${ds}"
 EOF
 
     echo "Submitted: $job_name"
