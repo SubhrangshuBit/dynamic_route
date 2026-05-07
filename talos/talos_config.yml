@@ -1,0 +1,109 @@
+# =============================================================================
+# TALOS Baseline Configuration
+# Full fine-tuning with element-level sparse gradient masking.
+# Reference: arxiv 2504.02620 — adapted for Qwen3.5-4B VLM.
+# =============================================================================
+
+# Experiment
+seed: 42
+dataset_name: "Hemorrhage"
+experiment_name: "talos_baseline"
+
+# =============================================================================
+# Model — full fine-tuning, no LoRA
+# =============================================================================
+model_id: "Qwen/Qwen3.5-4B"
+use_lora: false
+
+# =============================================================================
+# TALOS — element-level sparse gradient masking
+# =============================================================================
+# Target modules for scoring and sparse fine-tuning.
+# Matches the LoRA baseline target set for a fair comparison.
+talos_target_modules:
+  - "visual.blocks.*.attn.qkv"
+  - "visual_merger.mlp.0"
+  - "visual_merger.mlp.2"
+  - "model.language_model.layers.*.self_attn.q_proj"
+  - "model.language_model.layers.*.self_attn.k_proj"
+  - "model.language_model.layers.*.self_attn.v_proj"
+  - "model.language_model.layers.*.self_attn.o_proj"
+  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
+  - "model.language_model.layers.*.linear_attn.out_proj"
+
+talos_sparsity: 0.9       # fraction of target elements to FREEZE (90% frozen, 10% updated)
+talos_n_samples: 64       # calibration backward passes for sensitivity scoring
+talos_mask_path: "dataset/talos_masks/{dataset_name}_weight_masks.pt"
+talos_scaling_coef: 0.3   # per-task-vector scaling coefficient at merge time
+
+# =============================================================================
+# Dataset
+# =============================================================================
+train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_train.json"
+test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
+val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_val.json"
+
+task: "QA"
+use_kfold: false
+n_splits: 3
+
+# =============================================================================
+# MRI Configuration
+# =============================================================================
+img_size: 128
+num_slice: 32
+temporal_merge_size: 2
+
+# =============================================================================
+# Training
+# =============================================================================
+answer_options: ["Normal", "Abnormal"]
+focal_loss: false
+focal_gamma: 2.0
+
+train_batch_size: 1
+train_max_len: 16384
+num_training_epoch: 3
+dataloader_num_workers: 6
+attn_implementation: "flash_attention_2"
+
+# Full fine-tuning uses a lower LR than LoRA (paper: 1e-5)
+optim: "adamw_torch"
+learning_rate: 0.00001
+lr_scheduler_type: "cosine"
+warmup_ratio: 0.05
+weight_decay: 0.05
+max_grad_norm: 1.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+early_stopping_patience: 5
+
+fp16: false
+bf16: true
+device_map: null
+
+# =============================================================================
+# Checkpointing & Logging
+# =============================================================================
+save_strategy: "steps"
+save_steps: 20
+save_total_limit: 3
+save_only_model: true     # skip optimizer state to keep checkpoint size manageable
+logging_steps: 1
+log_save_platform: "wandb"
+wandb_project: "dynamic_route"
+wandb_run_name: "${dataset_name}_talos"
+
+# =============================================================================
+# Paths  (${dataset_name} substituted automatically by load_config)
+# =============================================================================
+save_dir:      "save_folder/checkpoints/${experiment_name}/${dataset_name}/"
+logs_save_dir: "save_folder/logs/${experiment_name}/${dataset_name}/"
+result_dir:    "results/${experiment_name}/${dataset_name}/"
+video_folder:  "vllm_cache/${dataset_name}/"
+
+# =============================================================================
+# HuggingFace tokens
+# =============================================================================
+hf_read_token: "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"
+hf_write_token: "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"
