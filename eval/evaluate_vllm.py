@@ -29,10 +29,10 @@ from utils.text import extract_answer, extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics
 from utils.lora import get_lora_request, _get_model_limits
 
-
 # =============================================================================
 # Prompt building
 # =============================================================================
+
 
 def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
     """
@@ -62,11 +62,12 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
         image_keys = list(sample["full_modality_images"].keys())
         modalities_str = ", ".join(image_keys)
         content = [
-            {"type": "text", "text": (
-                f"{sample['clinical_context'].strip()}\n"
-                f"MRI Study:\n"
-                f"Imaging sequences: {modalities_str}.\n"
-            )},
+            {
+                "type": "text",
+                "text": (
+                    f"{sample['clinical_context'].strip()}\n" f"MRI Study:\n" f"Imaging sequences: {modalities_str}.\n"
+                ),
+            },
         ]
 
         num_slice = args.max_num_slices
@@ -114,6 +115,7 @@ def build_prompts_for_batch(batch, start_idx, args, video_folder, video_cache):
 # Inference
 # =============================================================================
 
+
 def run_batch_inference(llm, prompts, sampling_params, lora_request=None):
     """Run vLLM chat completion on a list of prompts."""
     return llm.chat(
@@ -129,6 +131,7 @@ def run_batch_inference(llm, prompts, sampling_params, lora_request=None):
 # =============================================================================
 # Results saving
 # =============================================================================
+
 
 def save_batch_results(results, save_dir, start_idx, end_idx):
     """Write one JSON file per batch. Returns path."""
@@ -162,6 +165,7 @@ def cleanup_video_dirs(dirs):
 # Main evaluation loop
 # =============================================================================
 
+
 def main(args, dataset, llm, video_folder):
     """
     Evaluate over the full dataset in batches: build prompts, run vLLM,
@@ -189,12 +193,12 @@ def main(args, dataset, llm, video_folder):
 
     # Defined based on task in https://huggingface.co/Qwen/Qwen3.5-4B#using-qwen35-via-the-chat-completions-api
     sampling_params = SamplingParams(
-        temperature=1.0, 
-        top_p=1.0, 
-        top_k=40, 
-        min_p=0.0, 
-        presence_penalty=2.0, 
-        repetition_penalty=1.0, 
+        temperature=1.0,
+        top_p=1.0,
+        top_k=40,
+        min_p=0.0,
+        presence_penalty=2.0,
+        repetition_penalty=1.0,
         max_tokens=args.max_tokens,
     )
     video_cache = {}
@@ -219,12 +223,15 @@ def main(args, dataset, llm, video_folder):
         for idx, (response, sample) in enumerate(zip(outputs, batch)):
             response_text = response.outputs[0].text
             question_type_id = sample["qa"].get("Question Type ID", 0)
-            question_type    = sample["qa"].get("Question Type", "")
-            prediction = extract_answer_by_type(
-                completion=response_text,
-                question_type_id=question_type_id,
-                question_type=question_type,
-            ) or "unknown"
+            question_type = sample["qa"].get("Question Type", "")
+            prediction = (
+                extract_answer_by_type(
+                    completion=response_text,
+                    question_type_id=question_type_id,
+                    question_type=question_type,
+                )
+                or "unknown"
+            )
             pretty_print_qa(
                 prompt_text=json.dumps(prompts[idx], indent=2, default=str),
                 model_output=response_text,
@@ -239,24 +246,27 @@ def main(args, dataset, llm, video_folder):
             all_question_types.append(question_type)
             batch_question_type_ids.append(question_type_id)
             batch_question_types.append(question_type)
-            results.append({
-                "id":                   sample["id"],
-                "clinical_context":     sample["clinical_context"],
-                "full_modality_images": list(sample["full_modality_images"].keys()),
-                "source":               sample["qa"].get("Source Variable"),
-                "question_type_id":     question_type_id,
-                "question_type":        question_type,
-                "question":             sample["qa"]["Question"],
-                "answer":               sample["qa"]["Answer"],
-                "answer_text":          sample["qa"].get("Answer Text", ""),
-                "response":             response_text,
-                "prediction":           prediction,
-            })
+            results.append(
+                {
+                    "id": sample["id"],
+                    "clinical_context": sample["clinical_context"],
+                    "full_modality_images": list(sample["full_modality_images"].keys()),
+                    "source": sample["qa"].get("Source Variable"),
+                    "question_type_id": question_type_id,
+                    "question_type": question_type,
+                    "question": sample["qa"]["Question"],
+                    "answer": sample["qa"]["Answer"],
+                    "answer_text": sample["qa"].get("Answer Text", ""),
+                    "response": response_text,
+                    "prediction": prediction,
+                }
+            )
             all_results.append(results[-1])
 
         batch_metrics = compute_metrics(batch_ground_truths, batch_predictions)
         batch_qa_overall, batch_qa_summary = compute_qa_metrics(
-            batch_ground_truths, batch_predictions,
+            batch_ground_truths,
+            batch_predictions,
             question_type_ids=batch_question_type_ids,
             question_types=batch_question_types,
         )
@@ -274,7 +284,8 @@ def main(args, dataset, llm, video_folder):
     print(f"FINAL Accuracy: {final_metrics['accuracy']:.4f}  F1: {final_metrics['f1']:.4f}")
 
     qa_overall, qa_summary = compute_qa_metrics(
-        ground_truths, predictions,
+        ground_truths,
+        predictions,
         question_type_ids=all_question_type_ids,
         question_types=all_question_types,
     )
@@ -311,20 +322,21 @@ def main(args, dataset, llm, video_folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run multimodal NACC QA evaluation with vLLM.")
-    parser.add_argument("--config",          type=str,  default=None)
-    parser.add_argument("--model_name",      type=str,  default=None)
-    parser.add_argument("--use_lora",        type=str2bool, default=None)
-    parser.add_argument("--lora_path",       type=str,  default=None)
-    parser.add_argument("--dataset_name",    type=str,  default=None)
-    parser.add_argument("--dataset_path",    type=str,  default=None)
-    parser.add_argument("--max_num_slices",  type=int,  default=None)
-    parser.add_argument("--img_size",        type=int,  default=None)
-    parser.add_argument("--logs_save_dir",   type=str,  default=None)
-    parser.add_argument("--result_dir",      type=str,  default=None)
-    parser.add_argument("--save_dir",        type=str,  default=None)
-    parser.add_argument("--video_folder",    type=str,  default=None)
-    parser.add_argument("--hf_token",        type=str,  default=None,
-                        help="HuggingFace read token (overrides config hf_read_token).")
+    parser.add_argument("--config", type=str, default=None)
+    parser.add_argument("--model_name", type=str, default=None)
+    parser.add_argument("--use_lora", type=str2bool, default=None)
+    parser.add_argument("--lora_path", type=str, default=None)
+    parser.add_argument("--dataset_name", type=str, default=None)
+    parser.add_argument("--dataset_path", type=str, default=None)
+    parser.add_argument("--max_num_slices", type=int, default=None)
+    parser.add_argument("--img_size", type=int, default=None)
+    parser.add_argument("--logs_save_dir", type=str, default=None)
+    parser.add_argument("--result_dir", type=str, default=None)
+    parser.add_argument("--save_dir", type=str, default=None)
+    parser.add_argument("--video_folder", type=str, default=None)
+    parser.add_argument(
+        "--hf_token", type=str, default=None, help="HuggingFace read token (overrides config hf_read_token)."
+    )
     args = parser.parse_args()
 
     config = load_config("eval_config.yml") if os.path.isfile("eval_config.yml") else {}
@@ -334,8 +346,8 @@ if __name__ == "__main__":
     if hf_token:
         hf_login(token=hf_token)
 
-    args.model_name   = args.model_name   or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
-    args.use_lora     = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
+    args.model_name = args.model_name or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
+    args.use_lora = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
     lora_cfg = config.get("lora_path")
     if args.lora_path is None and lora_cfg is not None:
         dataset_name = config.get("dataset_name")
@@ -345,14 +357,14 @@ if __name__ == "__main__":
             else lora_cfg.format(dataset_name=dataset_name)
         )
 
-    args.dataset_name =   args.dataset_name or config.get("dataset_name", "Hemorrhage")
-    args.dataset_path =   args.dataset_path or config.get("test_dataset_path")
-    args.img_size     =   args.img_size     or config.get("img_size", 128)
+    args.dataset_name = args.dataset_name or config.get("dataset_name", "Hemorrhage")
+    args.dataset_path = args.dataset_path or config.get("test_dataset_path")
+    args.img_size = args.img_size or config.get("img_size", 128)
     args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
 
-    args.save_dir      = args.save_dir      or config.get("save_dir")
+    args.save_dir = args.save_dir or config.get("save_dir")
     args.logs_save_dir = args.logs_save_dir or config.get("logs_save_dir")
-    args.result_dir    = args.result_dir    or config.get("result_dir")
+    args.result_dir = args.result_dir or config.get("result_dir")
     for d in [args.save_dir, args.logs_save_dir, args.result_dir]:
         os.makedirs(d, exist_ok=True)
 

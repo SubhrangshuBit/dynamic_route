@@ -12,10 +12,10 @@ from PIL import Image
 from decord import VideoReader, cpu
 from transformers.video_utils import VideoMetadata
 
-
 # =============================================================================
 # Frame normalization
 # =============================================================================
+
 
 def normalize_frame(frame):
     """Convert any input frame (PIL, numpy, torch) to PIL RGB image."""
@@ -35,6 +35,7 @@ def normalize_frame(frame):
         return Image.fromarray(frame).convert("RGB")
     try:
         import torch
+
         if torch.is_tensor(frame):
             return normalize_frame(frame.detach().cpu().numpy())
     except Exception:
@@ -45,6 +46,7 @@ def normalize_frame(frame):
 # =============================================================================
 # Video writing
 # =============================================================================
+
 
 def generate_unique_video_path(video_folder, prefix="T1", ext=".mp4"):
     """Return a unique video path under video_folder (creates dir if needed)."""
@@ -120,9 +122,7 @@ def images_to_video(
         imageio.mimsave(video_path, [np.array(img) for img in processed], fps=fps)
 
     if frame_count < temporal_merge_size:
-        raise RuntimeError(
-            f"Video has {frame_count} frames, less than temporal_merge_size={temporal_merge_size}"
-        )
+        raise RuntimeError(f"Video has {frame_count} frames, less than temporal_merge_size={temporal_merge_size}")
     return video_path
 
 
@@ -147,6 +147,7 @@ def load_video_with_metadata(video_path):
 # =============================================================================
 # Slice selection
 # =============================================================================
+
 
 def select_slices(sample, sample_key="full_modality_images", num_slice=256):
     """
@@ -184,80 +185,80 @@ def select_slices(sample, sample_key="full_modality_images", num_slice=256):
 
 SLICE_CONFIG = {
     "IMAGMICH": {
-        "sequences":    ["SWI", "T2_STAR", "GRE", "SWAN"],
-        "plane":        "axial",
+        "sequences": ["SWI", "T2_STAR", "GRE", "SWAN"],
+        "plane": "axial",
         "slice_window": (0.08, 0.92),
-        "max_frames":   48,
+        "max_frames": 48,
         "anatomical_target": "whole brain — cortical + deep nuclei",
     },
     "IMAGMACH": {
-        "sequences":    ["SWI", "T2_STAR", "T1", "T2"],
-        "plane":        "axial",
+        "sequences": ["SWI", "T2_STAR", "T1", "T2"],
+        "plane": "axial",
         "slice_window": (0.08, 0.92),
-        "max_frames":   48,
+        "max_frames": 48,
         "anatomical_target": "whole brain",
     },
     "HIPPATR": {
-        "sequences":    ["T1", "MPRAGE", "SPGR", "IR-FSPGR", "T1W"],
-        "plane":        "coronal_reformat",
+        "sequences": ["T1", "MPRAGE", "SPGR", "IR-FSPGR", "T1W"],
+        "plane": "coronal_reformat",
         "slice_window": (0.32, 0.62),
-        "max_frames":   32,
+        "max_frames": 32,
         "anatomical_target": "medial temporal lobe — hippocampus, entorhinal cortex",
     },
     "MRFTLD": {
-        "sequences":    ["T1", "MPRAGE", "SPGR", "T1W"],
-        "plane":        "coronal_reformat",
+        "sequences": ["T1", "MPRAGE", "SPGR", "T1W"],
+        "plane": "coronal_reformat",
         "slice_window": (0.05, 0.48),
-        "max_frames":   32,
+        "max_frames": 32,
         "anatomical_target": "frontal lobes, anterior temporal lobes, perisylvian",
     },
     "CVDIMAG1": {
-        "sequences":    ["DWI", "ADC", "FLAIR", "T2", "T1", "Diffusion"],
-        "plane":        "axial",
+        "sequences": ["DWI", "ADC", "FLAIR", "T2", "T1", "Diffusion"],
+        "plane": "axial",
         "slice_window": (0.08, 0.92),
-        "max_frames":   48,
+        "max_frames": 48,
         "anatomical_target": "whole brain — cortical and subcortical territories",
     },
     "CVDIMAG2": {
-        "sequences":    ["FLAIR", "DWI", "ADC", "T2", "T1", "Diffusion"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "DWI", "ADC", "T2", "T1", "Diffusion"],
+        "plane": "axial",
         "slice_window": (0.20, 0.80),
-        "max_frames":   40,
+        "max_frames": 40,
         "anatomical_target": "basal ganglia, thalamus, internal capsule, periventricular WM",
     },
     "IMAGLAC": {
-        "sequences":    ["FLAIR", "T2", "T1", "DWI", "Diffusion"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "T2", "T1", "DWI", "Diffusion"],
+        "plane": "axial",
         "slice_window": (0.18, 0.72),
-        "max_frames":   36,
+        "max_frames": 36,
         "anatomical_target": "basal ganglia, thalamus, internal capsule, pons, periventricular WM",
     },
     "INFNETW": {
-        "sequences":    ["FLAIR", "T1", "T2"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "T1", "T2"],
+        "plane": "axial",
         "slice_window": (0.25, 0.88),
-        "max_frames":   44,
+        "max_frames": 44,
         "anatomical_target": "thalamus, hippocampus, cingulate, prefrontal, posterior parietal",
     },
     "STKIMAG": {
-        "sequences":    ["FLAIR", "DWI", "ADC", "T1", "SWI", "T2", "Diffusion"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "DWI", "ADC", "T1", "SWI", "T2", "Diffusion"],
+        "plane": "axial",
         "slice_window": (0.08, 0.92),
-        "max_frames":   48,
+        "max_frames": 48,
         "anatomical_target": "whole brain — any vascular territory",
     },
     "INFWMH": {
-        "sequences":    ["FLAIR", "T2", "T1"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "T2", "T1"],
+        "plane": "axial",
         "slice_window": (0.05, 0.32),
-        "max_frames":   24,
+        "max_frames": 24,
         "anatomical_target": "brainstem, middle cerebellar peduncles, cerebellum",
     },
     "IMAGEWMH": {
-        "sequences":    ["FLAIR", "T2", "T1"],
-        "plane":        "axial",
+        "sequences": ["FLAIR", "T2", "T1"],
+        "plane": "axial",
         "slice_window": (0.30, 0.82),
-        "max_frames":   40,
+        "max_frames": 40,
         "anatomical_target": "periventricular WM, deep WM, corona radiata, centrum semiovale",
     },
 }
@@ -280,14 +281,9 @@ def get_slice_config(source_variable: str, available_sequences: list) -> dict:
             "has_primary": True,
         }
     avail_upper = {s.upper(): s for s in available_sequences}
-    sequences_to_use = [
-        avail_upper[p.upper()] for p in cfg["sequences"] if p.upper() in avail_upper
-    ]
+    sequences_to_use = [avail_upper[p.upper()] for p in cfg["sequences"] if p.upper() in avail_upper]
     primary_upper = cfg["sequences"][0].upper()
-    has_primary = any(
-        s.upper() == primary_upper or primary_upper in s.upper()
-        for s in available_sequences
-    )
+    has_primary = any(s.upper() == primary_upper or primary_upper in s.upper() for s in available_sequences)
     return {
         "sequences_to_use": sequences_to_use,
         "slice_window": cfg["slice_window"],

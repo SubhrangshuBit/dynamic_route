@@ -9,27 +9,27 @@ from peft import PeftModel
 from safetensors.torch import load_file, save_file
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-
 # ---------------------------------------------------------------------------
 # vLLM checkpoint key remapping
 # ---------------------------------------------------------------------------
 # HF Trainer saves Qwen3.5 weights with key prefixes that don't match what
 # vLLM's weight mapper expects. Order matters: most specific prefixes first.
 _PREFIX_RULES = [
-    ("model.language_model.visual.",                        "model.visual."),
+    ("model.language_model.visual.", "model.visual."),
     ("model.language_model.language_model.language_model.", "model.language_model."),
-    ("model.language_model.language_model.",                "model.language_model."),
-    ("model.language_model.model.",                         "model.language_model."),
-    ("language_model.language_model.",                      "model.language_model."),
-    ("language_model.model.",                               "model.language_model."),
-    ("model.language_model.lm_head.",                       "lm_head."),
-    ("language_model.lm_head.",                             "lm_head."),
+    ("model.language_model.language_model.", "model.language_model."),
+    ("model.language_model.model.", "model.language_model."),
+    ("language_model.language_model.", "model.language_model."),
+    ("language_model.model.", "model.language_model."),
+    ("model.language_model.lm_head.", "lm_head."),
+    ("language_model.lm_head.", "lm_head."),
 ]
+
 
 def _remap_vllm_key(key):
     for old, new in _PREFIX_RULES:
         if key.startswith(old):
-            return new + key[len(old):]
+            return new + key[len(old) :]
     if key.startswith("language_model.") and not key.startswith("language_model.lm_head."):
         return "model." + key
     if key.startswith("visual.") and not key.startswith("model.visual."):
@@ -42,10 +42,7 @@ def _remap_checkpoint_keys(merged_dir):
     Rewrite model.safetensors in-place with vLLM-compatible key names.
     Handles both single-file and multi-shard safetensors checkpoints.
     """
-    candidates = sorted(
-        f for f in os.listdir(merged_dir)
-        if f.endswith(".safetensors") and f.startswith("model")
-    )
+    candidates = sorted(f for f in os.listdir(merged_dir) if f.endswith(".safetensors") and f.startswith("model"))
     if not candidates:
         return
 
@@ -92,7 +89,7 @@ def _extract_lora_tag(adapter_path):
     parts = os.path.normpath(os.path.abspath(adapter_path)).split(os.sep)
     for i, part in enumerate(parts):
         if part.startswith("checkpoint-"):
-            ckpt_num = part[len("checkpoint-"):]
+            ckpt_num = part[len("checkpoint-") :]
             dataset_name = parts[i - 1] if i > 0 else "unknown"
             return f"{dataset_name}@{ckpt_num}"
     return os.path.basename(adapter_path.rstrip(os.sep))
@@ -119,7 +116,7 @@ def get_merged_path(lora_paths, config):
     experiment_name = config.get("experiment_name", "experiment")
     base_dir = os.path.abspath(os.path.join("save_folder", "checkpoints", experiment_name))
     tags = "_".join(_extract_lora_tag(p) for p in adapter_paths)
-    tags = config.get('lora_merge_combination_type', 'avg') + '_' + tags
+    tags = config.get("lora_merge_combination_type", "avg") + "_" + tags
     return os.path.join(base_dir, f"merged/{tags}")
 
 
@@ -153,8 +150,8 @@ def _normalize_task_vectors(peft_model, adapter_names):
             # ‖ΔW‖_F = ‖B @ A‖_F  for each adapter at this layer
             norms = {}
             for aname in adapter_names:
-                A = module.lora_A[aname].weight   # (r, d_in)
-                B = module.lora_B[aname].weight   # (d_out, r)
+                A = module.lora_A[aname].weight  # (r, d_in)
+                B = module.lora_B[aname].weight  # (d_out, r)
                 norms[aname] = float((B @ A).norm().item())
 
             target = float(np.mean(list(norms.values())))
@@ -168,9 +165,11 @@ def _normalize_task_vectors(peft_model, adapter_names):
                 module.lora_B[aname].weight.mul_(target / n)
                 n_scaled += 1
 
-    print(f"[normalize_task_vectors] Rescaled B matrices in {n_scaled} "
-          f"(module, adapter) pairs → all adapters share the same per-layer "
-          f"‖ΔW‖_F before merging.")
+    print(
+        f"[normalize_task_vectors] Rescaled B matrices in {n_scaled} "
+        f"(module, adapter) pairs → all adapters share the same per-layer "
+        f"‖ΔW‖_F before merging."
+    )
 
 
 def _apply_scope_lambda(peft_model, adapter_name, scope_lambda):
@@ -195,7 +194,7 @@ def _apply_scope_lambda(peft_model, adapter_name, scope_lambda):
                        e.g. {"vis": 1.0, "lm": 0.7}.
     """
     vis_lambda = float(scope_lambda.get("vis", 1.0))
-    lm_lambda  = float(scope_lambda.get("lm",  1.0))
+    lm_lambda = float(scope_lambda.get("lm", 1.0))
 
     if vis_lambda == 1.0 and lm_lambda == 1.0:
         return
@@ -214,8 +213,10 @@ def _apply_scope_lambda(peft_model, adapter_name, scope_lambda):
                     module.lora_B[adapter_name].weight.mul_(lm_lambda)
                 n_lm += 1
 
-    print(f"[scope_lambda] Applied λ_vis={vis_lambda} to {n_vis} vision modules, "
-          f"λ_lm={lm_lambda} to {n_lm} LM modules.")
+    print(
+        f"[scope_lambda] Applied λ_vis={vis_lambda} to {n_vis} vision modules, "
+        f"λ_lm={lm_lambda} to {n_lm} LM modules."
+    )
 
 
 def resolve_lora_to_merged_path(lora_paths, config):
@@ -301,8 +302,11 @@ def resolve_lora_to_merged_path(lora_paths, config):
 
         merged_adapter_name = combination_type
         peft_model.add_weighted_adapter(
-            adapter_names, weights, merged_adapter_name,
-            combination_type=combination_type, density=density,
+            adapter_names,
+            weights,
+            merged_adapter_name,
+            combination_type=combination_type,
+            density=density,
         )
         peft_model.set_adapter(merged_adapter_name)
 
@@ -335,6 +339,7 @@ def resolve_lora_to_merged_path(lora_paths, config):
     print(f"Saved merged model: {merged_dir}")
     return merged_dir
 
+
 def get_lora_request(lora_path):
     """
     Build a vLLM LoRARequest for a single LoRA adapter.
@@ -349,6 +354,7 @@ def get_lora_request(lora_path):
         LoRARequest, or None if lora_path is not a valid adapter directory.
     """
     from vllm.lora.request import LoRARequest
+
     if isinstance(lora_path, (list, tuple)):
         if len(lora_path) > 1:
             raise ValueError(

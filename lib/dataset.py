@@ -19,10 +19,10 @@ import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset
 
-
 # =============================================================================
 # Text helpers (clinical report normalization)
 # =============================================================================
+
 
 def is_mostly_uppercase(text: str, threshold: float = 0.6) -> bool:
     """
@@ -77,6 +77,7 @@ def smart_case_report(text: str) -> str:
 # NIfTI loading
 # =============================================================================
 
+
 def _get_unscaled_array(img: nib.spatialimages.SpatialImage) -> np.ndarray:
     """
     Return the unscaled ndarray behind img.dataobj without triggering
@@ -87,9 +88,9 @@ def _get_unscaled_array(img: nib.spatialimages.SpatialImage) -> np.ndarray:
     ap = img.dataobj  # ArrayProxy
     # Nibabel >=3.2 exposes get_unscaled(); older versions only have _get_unscaled().
     if hasattr(ap, "get_unscaled"):
-        return ap.get_unscaled()               # type: ignore[attr-defined]
+        return ap.get_unscaled()  # type: ignore[attr-defined]
     if hasattr(ap, "_get_unscaled"):
-        return ap._get_unscaled()              # type: ignore[attr-defined]
+        return ap._get_unscaled()  # type: ignore[attr-defined]
     # Last resort: this will scale (undesired), but keeps function working.
     return np.asanyarray(ap)
 
@@ -175,6 +176,7 @@ def load_nii_image_safe(
 # Slice helpers
 # =============================================================================
 
+
 def is_black_slice(arr: np.ndarray, threshold: int = 1) -> bool:
     """Return True if the 2D slice has max value <= threshold (skip for aggregation)."""
     return arr.max() <= threshold
@@ -215,6 +217,7 @@ def pad_slice_to_square(slice2d: np.ndarray, pad_value: float = 0) -> np.ndarray
 # Image aggregation (NIfTI → list of PIL)
 # =============================================================================
 
+
 def aggregate_images(file_list: List[str]) -> List[Image.Image]:
     """
     Load one or more NIfTI files and return a single list of PIL Images (one per
@@ -233,7 +236,7 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
     images = []
     black_slice_numbers = {}
     for path in file_list:
-        black_slice_numbers[path.split('/')[-1]] = []
+        black_slice_numbers[path.split("/")[-1]] = []
         if not os.path.exists(path):
             continue
         try:
@@ -243,32 +246,32 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
             continue
         if img.ndim == 3:
             smallest_dim_index = np.argmin(img.shape)
-            
+
             # Build new axes: move smallest to the end
             new_axes_order = [i for i in range(img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
-            
+
             # Transpose the array as per new axes order
             img = np.transpose(img, axes=new_axes_order)
-            
+
             # Normalize the image
             img_min, img_max = img.min(), img.max()
             if img_max > img_min:
                 img = 255 * (img - img_min) / (img_max - img_min)
             else:
                 img = img * 0
-            
+
             for k in range(img.shape[-1]):
                 slice_ = img[..., k].astype(np.uint8)
                 slice_ = pad_slice_to_square(slice_, pad_value=0)
                 # Skip black slices
                 if is_black_slice(slice_):
-                    black_slice_numbers[path.split('/')[-1]].append(k)
+                    black_slice_numbers[path.split("/")[-1]].append(k)
                     continue
                 images.append(Image.fromarray(slice_))
-        
+
         elif img.ndim == 4:
-            # Skipping At ucsf we mostly see these sequences in pre-op tumor protocols 
-            # (specific white matter tracts are extracted techs and used by neurosurgery for surgical planning) 
+            # Skipping At ucsf we mostly see these sequences in pre-op tumor protocols
+            # (specific white matter tracts are extracted techs and used by neurosurgery for surgical planning)
             # and in tbi protocols (but sequences are only for research use)
             continue
             # H, W, D, C = img.shape
@@ -279,25 +282,25 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
 
             #     # Find the smallest dimension
             #     smallest_dim_index = np.argmin(channel_img.shape)
-                
+
             #     # Move the smallest dimension to the end
             #     new_axes_order = [i for i in range(channel_img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
             #     channel_img = np.transpose(channel_img, axes=new_axes_order)
-                
+
             #     # Normalize each channel
             #     img_min, img_max = channel_img.min(), channel_img.max()
             #     if img_max > img_min:
             #         channel_img = 255 * (channel_img - img_min) / (img_max - img_min)
             #     else:
             #         channel_img = channel_img * 0
-                
+
             #     # Append slices to list
             #     for k in range(channel_img.shape[-1]):
             #         slice_ = channel_img[..., k].astype(np.uint8)
-                    
+
             #         # We pad slice to square
             #         slice_ = pad_slice_to_square(slice_, pad_value=0)
-                    
+
             #         # Skip black slices
             #         if is_black_slice(slice_):
             #             black_slice_numbers[path.split('/')[-1]].append(k)
@@ -313,6 +316,7 @@ def aggregate_images(file_list: List[str]) -> List[Image.Image]:
 # =============================================================================
 # Dataset
 # =============================================================================
+
 
 class RadiologyDataset(Dataset):
     """
@@ -339,13 +343,23 @@ class RadiologyDataset(Dataset):
         """
         # Define all possible modalities once
         self.ALL_MODALITIES = [
-            "T1", "T1CE", "T2", "FLAIR", "T2_STAR", "SWI", 
+            "T1",
+            "T1CE",
+            "T2",
+            "FLAIR",
+            "T2_STAR",
+            "SWI",
             # "DWI", "DTI", "Diffusion", "ADC",
-            "BSSFP", "DCE_PITUITARY", "FIELDMAP",
-            "MRA", "MRV", "PD",
-            "REFORMAT", "UNKNOWN_DIAGNOSTIC"
+            "BSSFP",
+            "DCE_PITUITARY",
+            "FIELDMAP",
+            "MRA",
+            "MRV",
+            "PD",
+            "REFORMAT",
+            "UNKNOWN_DIAGNOSTIC",
         ]
-        
+
         paths = [file_path] if isinstance(file_path, str) else list(file_path)
         self.all_data = []
         for p in paths:
@@ -370,7 +384,7 @@ class RadiologyDataset(Dataset):
             self.data.append(record)
 
             # Collect labels without triggering expensive NIfTI loading.
-            self.path_labels.append('Normal' if record['NORMAL'] == 'Normal' else 'Abnormal')
+            self.path_labels.append("Normal" if record["NORMAL"] == "Normal" else "Abnormal")
 
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
         if skipped:
@@ -407,11 +421,9 @@ class RadiologyDataset(Dataset):
         """
         row = self.data[idx]
         patient_id = row["NACCID"]
-        patient_identifier = row['ID']
+        patient_identifier = row["ID"]
         # ---------- Build modality → files ----------
-        modality_map = self._build_modality_map(
-            row.get("modality_map", {})
-        )
+        modality_map = self._build_modality_map(row.get("modality_map", {}))
 
         # ---------- Q&A ----------
         qa_pair = row["QAs"][0]

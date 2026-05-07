@@ -27,12 +27,13 @@ from utils.lora import get_merged_path, resolve_lora_to_merged_path
 
 def main():
     parser = argparse.ArgumentParser(description="Merge LoRA adapter(s) into a base model checkpoint.")
-    parser.add_argument("--config",     type=str, default="merge_config.yml",
-                        help="Path to YAML config (default: eval_config.yml)")
-    parser.add_argument("--lora_path",  type=str, nargs="+", default=None,
-                        help="One or more LoRA adapter paths (overrides config)")
-    parser.add_argument("--dry_run",    action="store_true",
-                        help="Print the target merged path without merging")
+    parser.add_argument(
+        "--config", type=str, default="merge_config.yml", help="Path to YAML config (default: eval_config.yml)"
+    )
+    parser.add_argument(
+        "--lora_path", type=str, nargs="+", default=None, help="One or more LoRA adapter paths (overrides config)"
+    )
+    parser.add_argument("--dry_run", action="store_true", help="Print the target merged path without merging")
     args = parser.parse_args()
 
     config = load_config(args.config) if os.path.isfile(args.config) else {}

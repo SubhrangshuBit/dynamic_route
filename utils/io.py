@@ -10,10 +10,10 @@ import yaml
 
 import torch
 
-
 # =============================================================================
 # LoRA config printer
 # =============================================================================
+
 
 def print_lora_eval_config(config: dict, target_modules: list) -> None:
     """
@@ -44,7 +44,7 @@ def print_lora_eval_config(config: dict, target_modules: list) -> None:
 
     lines.append(f"lora_target_modules:  # {len(target_modules)} resolved modules")
     for m in target_modules:
-        lines.append(f"  - \"{m}\"")
+        lines.append(f'  - "{m}"')
 
     lines.append(bar + "\n")
     print("\n".join(lines))
@@ -54,6 +54,7 @@ def print_lora_eval_config(config: dict, target_modules: list) -> None:
 # Reproducibility
 # =============================================================================
 
+
 def seed_everything(seed: int = 42) -> None:
     """Seed all relevant RNGs for reproducibility."""
     random.seed(seed)
@@ -62,6 +63,7 @@ def seed_everything(seed: int = 42) -> None:
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     try:
         import numpy as np
+
         np.random.seed(seed)
     except ImportError:
         pass
@@ -80,6 +82,7 @@ def seed_everything(seed: int = 42) -> None:
 # Config
 # =============================================================================
 
+
 def load_dataset(path: str, config, processor):
     """Load a RadiologyDataset from a JSON file or directory of JSONs, wrapped in MRIVideoDataset."""
     from lib.dataset import RadiologyDataset
@@ -87,6 +90,7 @@ def load_dataset(path: str, config, processor):
 
     if os.path.isdir(path):
         import glob
+
         json_paths = sorted(glob.glob(os.path.join(path, "*.json")))
         if not json_paths:
             raise FileNotFoundError(f"No JSON files found under {path}")
@@ -95,8 +99,6 @@ def load_dataset(path: str, config, processor):
         raw = RadiologyDataset(file_path=path)
     print(f"Loaded {len(raw)} samples from {path}")
     return MRIVideoDataset(raw, config, processor)
-
-
 
 
 def load_config(file_name):
@@ -123,6 +125,7 @@ def load_config(file_name):
 # =============================================================================
 # Logging
 # =============================================================================
+
 
 class CustomStream:
     """Dual output stream: writes to both a log file and the console."""
@@ -228,6 +231,7 @@ def _probe_video(url: str):
     """Return (n_frames, duration_s) for a local video file path or file:// URL, or (None, None) on failure."""
     try:
         import cv2
+
         path = url.replace("file://", "")
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
@@ -294,6 +298,7 @@ def _render_conversation(conversation: list, max_chars: int) -> str:
 # Training helpers
 # =============================================================================
 
+
 def get_assistant_marker_variants(tokenizer, markers=None):
     """Get token-id variants for assistant turn markers (for label masking)."""
     if markers is None:
@@ -319,7 +324,7 @@ def mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants):
         found = False
         for token_tuple, marker_len in marker_variants:
             for j in range(len(ids_list) - marker_len + 1):
-                if tuple(ids_list[j: j + marker_len]) == token_tuple:
+                if tuple(ids_list[j : j + marker_len]) == token_tuple:
                     labels[i, : j + marker_len] = -100
                     found = True
                     break

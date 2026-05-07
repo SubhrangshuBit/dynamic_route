@@ -38,10 +38,10 @@ from utils.text import extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics, compute_clinical_metrics
 from utils.lora import _get_model_limits
 
-
 # =============================================================================
 # Model loading
 # =============================================================================
+
 
 def load_model_and_processor(args, accelerator):
     """
@@ -82,9 +82,7 @@ def load_model_and_processor(args, accelerator):
                 model.load_adapter(apath, adapter_name=name)
                 adapter_names.append(name)
             weights = [1.0] * len(adapter_names)
-            model.add_weighted_adapter(
-                adapter_names, weights, "merged_adapter", combination_type="linear"
-            )
+            model.add_weighted_adapter(adapter_names, weights, "merged_adapter", combination_type="linear")
             model.set_adapter("merged_adapter")
 
         accelerator.print("Merging LoRA weights into base model...")
@@ -104,6 +102,7 @@ def load_model_and_processor(args, accelerator):
 # =============================================================================
 # Prompt building  (mirrors trainer.py's build_video_content + collate_fn)
 # =============================================================================
+
 
 def build_prompts_for_batch(batch, args, video_folder):
     """
@@ -153,10 +152,12 @@ def build_prompts_for_batch(batch, args, video_folder):
                 if path:
                     item["_path"] = os.path.abspath(path)
 
-        prompts.append([
-            {"role": "system", "content": system_prompt},
-            {"role": "user",   "content": content_chunks},
-        ])
+        prompts.append(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": content_chunks},
+            ]
+        )
         video_paths_per_sample.append(video_paths)
         video_metadata_per_sample.append(video_metadata)
         for p in video_paths:
@@ -169,8 +170,10 @@ def build_prompts_for_batch(batch, args, video_folder):
 # Inference
 # =============================================================================
 
-def run_batch_inference(model, processor, prompts, video_paths_per_sample,
-                        video_metadata_per_sample, generation_config, device):
+
+def run_batch_inference(
+    model, processor, prompts, video_paths_per_sample, video_metadata_per_sample, generation_config, device
+):
     """
     Run model.generate() on a list of chat prompts, one sample at a time.
 
@@ -198,9 +201,7 @@ def run_batch_inference(model, processor, prompts, video_paths_per_sample,
     raw_model = model.module if hasattr(model, "module") else model
 
     outputs = []
-    for prompt, video_paths, video_metadata in zip(
-        prompts, video_paths_per_sample, video_metadata_per_sample
-    ):
+    for prompt, video_paths, video_metadata in zip(prompts, video_paths_per_sample, video_metadata_per_sample):
         text = processor.apply_chat_template(
             prompt,
             tokenize=False,
@@ -221,7 +222,7 @@ def run_batch_inference(model, processor, prompts, video_paths_per_sample,
         with torch.no_grad():
             output_ids = raw_model.generate(**inputs, **generation_config)
 
-        new_tokens = output_ids[0][inputs["input_ids"].shape[1]:]
+        new_tokens = output_ids[0][inputs["input_ids"].shape[1] :]
         decoded = processor.decode(new_tokens, skip_special_tokens=True)
         outputs.append(decoded)
 
@@ -231,6 +232,7 @@ def run_batch_inference(model, processor, prompts, video_paths_per_sample,
 # =============================================================================
 # Results saving  (rank-0 only)
 # =============================================================================
+
 
 def save_batch_results(results, save_dir, start_idx, end_idx):
     os.makedirs(save_dir, exist_ok=True)
@@ -261,6 +263,7 @@ def cleanup_video_dirs(dirs):
 # Main evaluation loop
 # =============================================================================
 
+
 def main(args, dataset, model, processor, video_folder, accelerator):
     """
     Distributed evaluation loop.
@@ -270,13 +273,13 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     for final metrics and saving.
     """
     total_samples = len(dataset)
-    num_proc      = accelerator.num_processes
-    rank          = accelerator.process_index
+    num_proc = accelerator.num_processes
+    rank = accelerator.process_index
 
     # ── Per-rank dataset slice ────────────────────────────────────────────────
     per_process = math.ceil(total_samples / num_proc)
     local_start = rank * per_process
-    local_end   = min(local_start + per_process, total_samples)
+    local_end = min(local_start + per_process, total_samples)
 
     # Determine save dir
     if args.use_lora and args.lora_path:
@@ -311,14 +314,13 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     # ── Per-rank accumulators ─────────────────────────────────────────────────
     local_predictions, local_ground_truths = [], []
     local_question_type_ids, local_question_types = [], []
-    local_results   = []
-    all_video_dirs  = set()
+    local_results = []
+    all_video_dirs = set()
 
-    batch_size = 128   # per rank; effective global batch = batch_size * num_proc
+    batch_size = 128  # per rank; effective global batch = batch_size * num_proc
 
     accelerator.print(
-        f"Rank {rank}/{num_proc}: samples [{local_start}, {local_end}) "
-        f"({local_end - local_start} samples)"
+        f"Rank {rank}/{num_proc}: samples [{local_start}, {local_end}) " f"({local_end - local_start} samples)"
     )
 
     for b_start in range(local_start, local_end, batch_size):
@@ -330,8 +332,7 @@ def main(args, dataset, model, processor, video_folder, accelerator):
             s = dataset[idx]
             if s is not None:
                 batch.append(s)
-                pl = (dataset.path_labels[idx]
-                      if (hasattr(dataset, "path_labels") and dataset.path_labels) else "")
+                pl = dataset.path_labels[idx] if (hasattr(dataset, "path_labels") and dataset.path_labels) else ""
                 batch_path_labels.append(pl)
         if not batch:
             continue
@@ -339,19 +340,20 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         prompts, vp, vm, batch_video_dirs = build_prompts_for_batch(batch, args, video_folder)
         all_video_dirs.update(batch_video_dirs)
 
-        response_texts = run_batch_inference(
-            model, processor, prompts, vp, vm, generation_config, accelerator.device
-        )
+        response_texts = run_batch_inference(model, processor, prompts, vp, vm, generation_config, accelerator.device)
 
         batch_preds, batch_gts = [], []
         for idx, (response_text, sample, path_label) in enumerate(zip(response_texts, batch, batch_path_labels)):
             qt_id = sample["qa"].get("Question Type ID", 0)
-            qt    = sample["qa"].get("Question Type", "")
-            pred  = extract_answer_by_type(
-                completion=response_text,
-                question_type_id=qt_id,
-                question_type=qt,
-            ) or "unknown"
+            qt = sample["qa"].get("Question Type", "")
+            pred = (
+                extract_answer_by_type(
+                    completion=response_text,
+                    question_type_id=qt_id,
+                    question_type=qt,
+                )
+                or "unknown"
+            )
 
             if accelerator.is_main_process:
                 pretty_print_qa(
@@ -367,19 +369,21 @@ def main(args, dataset, model, processor, video_folder, accelerator):
             local_question_types.append(qt)
             batch_preds.append(pred)
             batch_gts.append(sample["qa"]["Answer"])
-            local_results.append({
-                "id":                   sample["id"],
-                "clinical_context":     sample["clinical_context"],
-                "full_modality_images": list(sample["full_modality_images"].keys()),
-                "source":               sample["qa"].get("Source Variable"),
-                "question_type_id":     qt_id,
-                "question_type":        qt,
-                "question":             sample["qa"]["Question"],
-                "answer":               sample["qa"]["Answer"],
-                "path_label":           path_label,
-                "response":             response_text,
-                "prediction":           pred,
-            })
+            local_results.append(
+                {
+                    "id": sample["id"],
+                    "clinical_context": sample["clinical_context"],
+                    "full_modality_images": list(sample["full_modality_images"].keys()),
+                    "source": sample["qa"].get("Source Variable"),
+                    "question_type_id": qt_id,
+                    "question_type": qt,
+                    "question": sample["qa"]["Question"],
+                    "answer": sample["qa"]["Answer"],
+                    "path_label": path_label,
+                    "response": response_text,
+                    "prediction": pred,
+                }
+            )
 
         batch_metrics = compute_metrics(batch_gts, batch_preds)
         accelerator.print(
@@ -390,26 +394,27 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     # ── Gather results from all ranks ─────────────────────────────────────────
     accelerator.wait_for_everyone()
 
-    all_preds_gathered    = gather_object(local_predictions)
-    all_gts_gathered      = gather_object(local_ground_truths)
-    all_qt_ids_gathered   = gather_object(local_question_type_ids)
-    all_qt_gathered       = gather_object(local_question_types)
-    all_results_gathered  = gather_object(local_results)
+    all_preds_gathered = gather_object(local_predictions)
+    all_gts_gathered = gather_object(local_ground_truths)
+    all_qt_ids_gathered = gather_object(local_question_type_ids)
+    all_qt_gathered = gather_object(local_question_types)
+    all_results_gathered = gather_object(local_results)
 
     # ── Rank-0: metrics + saving ──────────────────────────────────────────────
     if accelerator.is_main_process:
         # gather_object already flattens across ranks (see accelerate _gpu_gather_object)
-        predictions           = all_preds_gathered
-        ground_truths         = all_gts_gathered
+        predictions = all_preds_gathered
+        ground_truths = all_gts_gathered
         all_question_type_ids = all_qt_ids_gathered
-        all_question_types    = all_qt_gathered
-        all_results           = all_results_gathered
+        all_question_types = all_qt_gathered
+        all_results = all_results_gathered
 
         final_metrics = compute_metrics(ground_truths, predictions)
         print(f"FINAL Accuracy: {final_metrics['accuracy']:.4f}  F1: {final_metrics['f1']:.4f}")
 
         qa_overall, qa_summary = compute_qa_metrics(
-            ground_truths, predictions,
+            ground_truths,
+            predictions,
             question_type_ids=all_question_type_ids,
             question_types=all_question_types,
         )
@@ -420,7 +425,9 @@ def main(args, dataset, model, processor, video_folder, accelerator):
             print("\n  Per-question-type breakdown:")
             for qt, info in qa_summary["per_type"].items():
                 label = f"type {qt}" if isinstance(qt, int) else qt
-                print(f"    {label:>40s}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}")
+                print(
+                    f"    {label:>40s}: acc={info['accuracy']:.4f}  F1={info['macro_f1']:.4f}  n={info['n_samples']}"
+                )
         if qa_summary.get("per_family"):
             print("\n  Per-family breakdown:")
             for fam, info in qa_summary["per_family"].items():
@@ -433,19 +440,20 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         # Clinical metrics: use absolute Normal/Abnormal path_labels (from
         # dataset.path_labels) rather than relative Yes/No answer_text values.
         all_path_labels = [r.get("path_label", "") for r in all_results]
-        clinical_metrics = compute_clinical_metrics(
-            ground_truths, predictions, all_path_labels
-        )
+        clinical_metrics = compute_clinical_metrics(ground_truths, predictions, all_path_labels)
         print(f"\n  Balanced accuracy:  {clinical_metrics['balanced_accuracy']:.4f}")
-        print(f"  Normal   accuracy:  {clinical_metrics['normal_accuracy']:.4f}"
-              f"  (n={clinical_metrics['n_normal']})")
-        print(f"  Abnormal accuracy:  {clinical_metrics['abnormal_accuracy']:.4f}"
-              f"  (n={clinical_metrics['n_abnormal']})")
+        print(
+            f"  Normal   accuracy:  {clinical_metrics['normal_accuracy']:.4f}" f"  (n={clinical_metrics['n_normal']})"
+        )
+        print(
+            f"  Abnormal accuracy:  {clinical_metrics['abnormal_accuracy']:.4f}"
+            f"  (n={clinical_metrics['n_abnormal']})"
+        )
 
         qa_metrics_combined = {
-            "raw_metrics":      final_metrics,
-            "qa_metrics":       qa_overall,
-            "qa_summary":       qa_summary,
+            "raw_metrics": final_metrics,
+            "qa_metrics": qa_overall,
+            "qa_summary": qa_summary,
             # ── Clinical-level metrics (primary discriminability measure) ────
             # These expose majority-class collapse that is invisible to the
             # balanced formatted-answer accuracy on imbalanced datasets.
@@ -473,20 +481,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Distributed multimodal NACC QA evaluation (HuggingFace + Accelerate)."
     )
-    parser.add_argument("--config",           type=str,  default=None)
-    parser.add_argument("--model_name",       type=str,  default=None)
-    parser.add_argument("--use_lora",         type=str2bool, default=None)
-    parser.add_argument("--lora_path",        type=str,  default=None)
-    parser.add_argument("--dataset_name",     type=str,  default=None)
-    parser.add_argument("--dataset_path",     type=str,  default=None)
-    parser.add_argument("--max_num_slices",   type=int,  default=None)
-    parser.add_argument("--img_size",         type=int,  default=None)
-    parser.add_argument("--logs_save_dir",    type=str,  default=None)
-    parser.add_argument("--result_dir",       type=str,  default=None)
-    parser.add_argument("--save_dir",         type=str,  default=None)
-    parser.add_argument("--video_folder",     type=str,  default=None)
-    parser.add_argument("--hf_token",        type=str,  default=None,
-                        help="HuggingFace read token (overrides config hf_read_token).")
+    parser.add_argument("--config", type=str, default=None)
+    parser.add_argument("--model_name", type=str, default=None)
+    parser.add_argument("--use_lora", type=str2bool, default=None)
+    parser.add_argument("--lora_path", type=str, default=None)
+    parser.add_argument("--dataset_name", type=str, default=None)
+    parser.add_argument("--dataset_path", type=str, default=None)
+    parser.add_argument("--max_num_slices", type=int, default=None)
+    parser.add_argument("--img_size", type=int, default=None)
+    parser.add_argument("--logs_save_dir", type=str, default=None)
+    parser.add_argument("--result_dir", type=str, default=None)
+    parser.add_argument("--save_dir", type=str, default=None)
+    parser.add_argument("--video_folder", type=str, default=None)
+    parser.add_argument(
+        "--hf_token", type=str, default=None, help="HuggingFace read token (overrides config hf_read_token)."
+    )
     args = parser.parse_args()
 
     config = load_config("eval_config.yml") if os.path.isfile("eval_config.yml") else {}
@@ -499,8 +508,8 @@ if __name__ == "__main__":
     if hf_token:
         hf_login(token=hf_token)
 
-    args.model_name   = args.model_name   or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
-    args.use_lora     = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
+    args.model_name = args.model_name or config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
+    args.use_lora = args.use_lora if args.use_lora is not None else config.get("use_lora", False)
     lora_cfg = config.get("lora_path")
     if args.lora_path is None and lora_cfg is not None:
         dataset_name = config.get("dataset_name")
@@ -510,15 +519,15 @@ if __name__ == "__main__":
             else lora_cfg.format(dataset_name=dataset_name)
         )
 
-    args.dataset_name   = args.dataset_name   or config.get("dataset_name", "Hemorrhage")
-    args.dataset_path   = args.dataset_path   or config.get("test_dataset_path")
-    args.img_size       = args.img_size       or config.get("img_size", 128)
+    args.dataset_name = args.dataset_name or config.get("dataset_name", "Hemorrhage")
+    args.dataset_path = args.dataset_path or config.get("test_dataset_path")
+    args.img_size = args.img_size or config.get("img_size", 128)
     args.max_num_slices = args.max_num_slices or config.get("num_slice", 256)
 
-    args.save_dir           = args.save_dir      or config.get("save_dir")
-    args.logs_save_dir      = args.logs_save_dir or config.get("logs_save_dir")
-    args.result_dir         = args.result_dir    or config.get("result_dir")
-    args.max_seq_len        = config.get("train_max_len", 32768)
+    args.save_dir = args.save_dir or config.get("save_dir")
+    args.logs_save_dir = args.logs_save_dir or config.get("logs_save_dir")
+    args.result_dir = args.result_dir or config.get("result_dir")
+    args.max_seq_len = config.get("train_max_len", 32768)
     # Mirror training config so video encoding is identical between train and eval.
     args.temporal_merge_size = config.get("temporal_merge_size", 2)
 
@@ -534,9 +543,7 @@ if __name__ == "__main__":
             if isinstance(args.lora_path, (list, tuple))
             else args.lora_path.split("/")[-1]
         )
-        lora_suffix = os.path.join(
-            args.model_name.split("/")[-1] + "_lora=True", lora_name.replace("-", "_")
-        )
+        lora_suffix = os.path.join(args.model_name.split("/")[-1] + "_lora=True", lora_name.replace("-", "_"))
     else:
         lora_suffix = args.model_name.split("/")[-1] + "_lora=False"
     video_folder = os.path.abspath(os.path.expanduser(os.path.join(video_folder, lora_suffix)))
@@ -546,7 +553,7 @@ if __name__ == "__main__":
     # Logging: rank-0 only
     if accelerator.is_main_process:
         time = datetime.now()
-        log_dir  = os.path.join(args.logs_save_dir, "eval", time.strftime("%Y-%m-%d"))
+        log_dir = os.path.join(args.logs_save_dir, "eval", time.strftime("%Y-%m-%d"))
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, time.strftime("%H-%M-%S.log"))
         basicConfig(filename=log_path, level=INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -557,7 +564,7 @@ if __name__ == "__main__":
         f"| Slices: {args.max_num_slices} | GPUs: {accelerator.num_processes}"
     )
 
-    _, max_tokens   = _get_model_limits(args.model_name)
+    _, max_tokens = _get_model_limits(args.model_name)
     args.max_tokens = max_tokens
 
     model, processor = load_model_and_processor(args, accelerator)

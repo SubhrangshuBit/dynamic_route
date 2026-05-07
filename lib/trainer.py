@@ -446,12 +446,14 @@ def trainer_loader(
                     # Update in-place so the same dict object that super().evaluate()
                     # passes to on_evaluate (and EarlyStoppingCallback) already
                     # contains these metrics when the callback fires.
-                    logs.update({
-                        "eval_accuracy": qa_overall["accuracy"],
-                        "eval_macro_f1": qa_overall["macro_f1"],
-                        **per_type_metrics,
-                        **{f"eval_clinical_{k}": v for k, v in clinical.items() if isinstance(v, float)},
-                    })
+                    logs.update(
+                        {
+                            "eval_accuracy": qa_overall["accuracy"],
+                            "eval_macro_f1": qa_overall["macro_f1"],
+                            **per_type_metrics,
+                            **{f"eval_clinical_{k}": v for k, v in clinical.items() if isinstance(v, float)},
+                        }
+                    )
                     print(f"\n{'=' * 80}")
                     print(
                         f"Eval @ step {self.state.global_step}  |  epoch {self.state.epoch:.1f}  |  loss={eval_loss:.4f}"

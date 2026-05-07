@@ -18,43 +18,44 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from utils.metrics import compute_clinical_metrics, norm_by_family, qa_family
 
 # ─── Config ────────────────────────────────────────────────────────────────────
-RESULTS_DIR  = Path(__file__).parent.parent / "results"
+RESULTS_DIR = Path(__file__).parent.parent / "results"
 MODEL_DIR_FT = "Qwen3.5-4B_lora=True"
 MODEL_DIR_ZS = "Qwen3.5-4B_lora=False"
 MODEL_DIR_MG = "Qwen3.5-4B_merged"
 
 # (filesystem_name, display_label)
 DATASETS = [
-    ("Hemorrhage",      "Haemorrhage"),
+    ("Hemorrhage", "Haemorrhage"),
     ("TemporalAtrophy", "Temporal Atrophy"),
-    ("FrontalAtrophy",  "Frontal Atrophy"),
+    ("FrontalAtrophy", "Frontal Atrophy"),
 ]
 
 EXPERIMENTS = {
-    "experiment_A": {"label": "Last 2 layers of vision",     "checkpoints": [100, 200, 300, 400]},
+    "experiment_A": {"label": "Last 2 layers of vision", "checkpoints": [100, 200, 300, 400]},
     "experiment_B": {"label": "All layers of Vision & Lang", "checkpoints": [100, 200, 300]},
 }
 
 # (question_type_id, section_display_name)  –  None = aggregate over all types
 QUESTION_TYPES = [
     (None, "Overall"),
-    (11,   "Minimal Pair Discrimination (11)"),
-    (12,   "Choice Verification (12)"),
-    (2,    "Yes/No (2)"),
-    (3,    "Multiple Choice (3)"),
-    (5,    "True/False (5)"),
-    (7,    "Opposite Statement (Contradiction) (7)"),
+    (11, "Minimal Pair Discrimination (11)"),
+    (12, "Choice Verification (12)"),
+    (2, "Yes/No (2)"),
+    (3, "Multiple Choice (3)"),
+    (5, "True/False (5)"),
+    (7, "Opposite Statement (Contradiction) (7)"),
 ]
 
 _ALGO_LABEL = {
-    "dare_ties":   "DARE-TIES Merged",
+    "dare_ties": "DARE-TIES Merged",
     "dare_linear": "DARE-Linear Merged",
-    "dare":        "DARE Merged",
-    "ties":        "TIES Merged",
-    "linear":      "Linear Merged",
+    "dare": "DARE Merged",
+    "ties": "TIES Merged",
+    "linear": "Linear Merged",
 }
 
 # ─── JSON / metrics helpers ────────────────────────────────────────────────────
+
 
 def _load_json(path: Path):
     if not path.exists():
@@ -84,31 +85,33 @@ def _read_metrics(qa_path: Path, qt_id=None):
         return None
 
     if qt_id is None:
-        ov  = qm.get("qa_summary", {}).get("overall", {})
+        ov = qm.get("qa_summary", {}).get("overall", {})
         acc = ov.get("accuracy")
-        f1  = ov.get("macro_f1")
+        f1 = ov.get("macro_f1")
         if acc is None:
             return None
         result = {"acc": acc, "f1": f1}
-        cm = qm.get("clinical_metrics") or _clinical_from_all_results(
-            qa_path.parent / "all_results.json"
-        )
+        cm = qm.get("clinical_metrics") or _clinical_from_all_results(qa_path.parent / "all_results.json")
         if cm:
-            result.update({
-                "norm_acc": cm["normal_accuracy"],
-                "abn_acc":  cm["abnormal_accuracy"],
-                "bal_acc":  cm["balanced_accuracy"],
-            })
+            result.update(
+                {
+                    "norm_acc": cm["normal_accuracy"],
+                    "abn_acc": cm["abnormal_accuracy"],
+                    "bal_acc": cm["balanced_accuracy"],
+                }
+            )
         return result
     else:
         per_type = qm.get("qa_summary", {}).get("per_type", {})
-        info     = per_type.get(qt_id) or per_type.get(str(qt_id))
+        info = per_type.get(qt_id) or per_type.get(str(qt_id))
         if info is None:
             return None
         acc = info.get("accuracy")
         return {"acc": acc, "f1": info.get("macro_f1")} if acc is not None else None
 
+
 # ─── Path helpers ──────────────────────────────────────────────────────────────
+
 
 def _zs_path(ds: str) -> Path:
     return RESULTS_DIR / "zero_shot" / ds / MODEL_DIR_ZS / "qa_metrics.json"
@@ -119,7 +122,7 @@ def _ft_path(exp: str, ds: str, step: int) -> Path:
 
 
 def _parse_algo(dir_name: str) -> str:
-    return dir_name[:dir_name.index("@")].rsplit("_", 1)[0]
+    return dir_name[: dir_name.index("@")].rsplit("_", 1)[0]
 
 
 def _merged_for(exp: str, ds: str):
@@ -132,12 +135,14 @@ def _merged_for(exp: str, ds: str):
             continue
         qa_path = d / ds / "qa_metrics.json"
         if qa_path.exists():
-            algo  = _parse_algo(d.name)
+            algo = _parse_algo(d.name)
             label = _ALGO_LABEL.get(algo, f"{algo.upper()} Merged")
             found[label] = qa_path
     return found
 
+
 # ─── Averaging helpers ─────────────────────────────────────────────────────────
+
 
 def _smean(vals):
     valid = [v for v in vals if v is not None]
@@ -150,41 +155,41 @@ def _mean_metrics(ms):
         return None
     result = {
         "acc": _smean([m.get("acc") for m in valid]),
-        "f1":  _smean([m.get("f1")  for m in valid]),
+        "f1": _smean([m.get("f1") for m in valid]),
     }
     clin = [m for m in valid if "bal_acc" in m]
     if clin:
-        result.update({
-            "norm_acc": _smean([m["norm_acc"] for m in clin]),
-            "abn_acc":  _smean([m["abn_acc"]  for m in clin]),
-            "bal_acc":  _smean([m["bal_acc"]  for m in clin]),
-        })
+        result.update(
+            {
+                "norm_acc": _smean([m["norm_acc"] for m in clin]),
+                "abn_acc": _smean([m["abn_acc"] for m in clin]),
+                "bal_acc": _smean([m["bal_acc"] for m in clin]),
+            }
+        )
     return result
+
 
 # ─── Row data builders ─────────────────────────────────────────────────────────
 # Each row: (lora_label, algo_label, {ds_dir: metrics_or_None})
 
+
 def _build_rows_summary(qt_id):
     rows = []
 
-    rows.append(("", "Zero-shot",
-                 {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
+    rows.append(("", "Zero-shot", {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
 
     for exp, info in EXPERIMENTS.items():
-        lbl   = info["label"]
+        lbl = info["label"]
         ckpts = info["checkpoints"]
 
-        ckpt_ds = {s: {ds: _read_metrics(_ft_path(exp, ds, s), qt_id)
-                       for ds, _ in DATASETS}
-                   for s in ckpts}
+        ckpt_ds = {s: {ds: _read_metrics(_ft_path(exp, ds, s), qt_id) for ds, _ in DATASETS} for s in ckpts}
 
         def _score(m):
             if m is None:
                 return -1.0
             return m.get("bal_acc", m.get("acc", -1.0)) if qt_id is None else m.get("acc", -1.0)
 
-        best = max(ckpts,
-                   key=lambda s: _smean([_score(ckpt_ds[s][ds]) for ds, _ in DATASETS]) or -1.0)
+        best = max(ckpts, key=lambda s: _smean([_score(ckpt_ds[s][ds]) for ds, _ in DATASETS]) or -1.0)
         rows.append((lbl, f"Fine-tuned @ {best} steps", ckpt_ds[best]))
 
         algos = {}
@@ -199,26 +204,31 @@ def _build_rows_summary(qt_id):
 
 def _build_rows_perckpt(qt_id):
     rows = []
-    rows.append(("", "Zero-shot",
-                 {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
+    rows.append(("", "Zero-shot", {ds: _read_metrics(_zs_path(ds), qt_id) for ds, _ in DATASETS}))
     for exp, info in EXPERIMENTS.items():
         lbl = info["label"]
         for step in info["checkpoints"]:
-            rows.append((lbl, f"Fine-tuned @ {step} steps",
-                         {ds: _read_metrics(_ft_path(exp, ds, step), qt_id)
-                          for ds, _ in DATASETS}))
+            rows.append(
+                (
+                    lbl,
+                    f"Fine-tuned @ {step} steps",
+                    {ds: _read_metrics(_ft_path(exp, ds, step), qt_id) for ds, _ in DATASETS},
+                )
+            )
     return rows
 
+
 # ─── Markdown table printer ────────────────────────────────────────────────────
+
 
 def _pct(v):
     return "—" if v is None else f"{v * 100:.2f}"
 
 
 def _print_section(rows, qt_id, qt_name):
-    has_clinical = (qt_id is None)
-    ds_labels    = [label for _, label in DATASETS]
-    ds_keys      = [key   for key,  _  in DATASETS]
+    has_clinical = qt_id is None
+    ds_labels = [label for _, label in DATASETS]
+    ds_keys = [key for key, _ in DATASETS]
 
     # Build column header groups
     if has_clinical:
@@ -241,7 +251,7 @@ def _print_section(rows, qt_id, qt_name):
 
     # ── collect data rows ──────────────────────────────────────────────────────
     table_rows = []
-    prev_lora  = None
+    prev_lora = None
     for lora_label, algo_label, ds_metrics in rows:
         show_lora = lora_label if lora_label != prev_lora else ""
         prev_lora = lora_label
@@ -252,18 +262,18 @@ def _print_section(rows, qt_id, qt_name):
             m = ds_metrics.get(ds_key)
             per_ds_list.append(m)
             if has_clinical:
-                cells += [_pct(m.get("acc") if m else None),
-                          _pct(m.get("f1")  if m else None),
-                          _pct(m.get("norm_acc") if m else None),
-                          _pct(m.get("abn_acc")  if m else None),
-                          _pct(m.get("bal_acc")  if m else None)]
+                cells += [
+                    _pct(m.get("acc") if m else None),
+                    _pct(m.get("f1") if m else None),
+                    _pct(m.get("norm_acc") if m else None),
+                    _pct(m.get("abn_acc") if m else None),
+                    _pct(m.get("bal_acc") if m else None),
+                ]
             else:
-                cells += [_pct(m.get("acc") if m else None),
-                          _pct(m.get("f1")  if m else None)]
+                cells += [_pct(m.get("acc") if m else None), _pct(m.get("f1") if m else None)]
 
         avg = _mean_metrics([m for m in per_ds_list if m is not None])
-        cells += [_pct(avg.get("acc") if avg else None),
-                  _pct(avg.get("f1")  if avg else None)]
+        cells += [_pct(avg.get("acc") if avg else None), _pct(avg.get("f1") if avg else None)]
         table_rows.append(cells)
 
     # ── compute column widths ──────────────────────────────────────────────────

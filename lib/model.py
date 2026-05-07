@@ -10,7 +10,6 @@ from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from utils.io import print_lora_eval_config
 
-
 # =============================================================================
 # Suppress noisy library warnings
 # =============================================================================
@@ -255,6 +254,7 @@ def _zero3_gather(params: list, modifier_rank=None):
     """
     try:
         import deepspeed
+
         return deepspeed.zero.GatheredParameters(params, modifier_rank=modifier_rank)
     except ImportError:
         return contextlib.nullcontext()
@@ -375,9 +375,13 @@ def init_lora_weights(model, mode: str = "default") -> None:
                                 extra_null = Q[:, k:].T  # (d_in - k) × d_in
                                 null_vecs = torch.cat([null_vecs, extra_null], dim=0)
                             except Exception as exc:
-                                print(f"[LoRA init] WARNING: null-space QR failed for '{name}' ({exc}); using SVD null vectors only")
+                                print(
+                                    f"[LoRA init] WARNING: null-space QR failed for '{name}' ({exc}); using SVD null vectors only"
+                                )
                         else:
-                            print(f"[LoRA init] '{name}': d_in={d_in} > QR size limit ({_QR_SIZE_LIMIT}); using SVD-only null space")
+                            print(
+                                f"[LoRA init] '{name}': d_in={d_in} > QR size limit ({_QR_SIZE_LIMIT}); using SVD-only null space"
+                            )
 
                     n_null = null_vecs.shape[0]
                     if n_null >= r:
@@ -385,8 +389,8 @@ def init_lora_weights(model, mode: str = "default") -> None:
                     else:
                         # Fill the deficit with the smallest-σ non-null vectors —
                         # these are closest to the null space among the remaining directions.
-                        non_null_vh = Vh[~null_mask]          # descending σ order
-                        small_vecs = non_null_vh.flip(0)      # ascending σ order
+                        non_null_vh = Vh[~null_mask]  # descending σ order
+                        small_vecs = non_null_vh.flip(0)  # ascending σ order
                         n_needed = r - n_null
                         supplement = small_vecs[:n_needed]
                         A_init = torch.cat([null_vecs, supplement], dim=0) if n_null > 0 else supplement
@@ -444,7 +448,7 @@ def register_gradient_projection_hooks(model) -> list:
         try:
             with _zero3_gather([w_param], modifier_rank=None):
                 W0_f = w_param.data.float()
-                Q_col, _ = torch.linalg.qr(W0_f)    # d_out × min(d_out, d_in)
+                Q_col, _ = torch.linalg.qr(W0_f)  # d_out × min(d_out, d_in)
                 Q_row, _ = torch.linalg.qr(W0_f.T)  # d_in  × min(d_out, d_in)
         except Exception as exc:
             print(f"[LoRA proj] WARNING: QR failed for '{name}' ({exc}); skipping")
@@ -466,12 +470,14 @@ def register_gradient_projection_hooks(model) -> list:
                 def _hook(grad):
                     Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
                     return grad @ Q @ Q.T
+
                 return _hook
 
             def _make_B_hook(mod, bname):
                 def _hook(grad):
                     Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
                     return Q @ Q.T @ grad
+
                 return _hook
 
             if A_param.requires_grad:

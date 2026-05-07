@@ -16,7 +16,6 @@ from vllm import LLM, SamplingParams
 from utils.io import load_config
 from utils.lora import resolve_lora_to_merged_path, _get_model_limits
 
-
 # =============================================================================
 # Define your prompts here
 # =============================================================================
@@ -27,12 +26,10 @@ PROMPTS = [
         {
             "role": "user",
             "content": [
-                {"type": "text", "text": (
-                    "Question: What type of MRI scan is this?\n"
-                    "(A) Brain\n"
-                    "(B) Spine\n"
-                    "(C) Abdomen"
-                )},
+                {
+                    "type": "text",
+                    "text": ("Question: What type of MRI scan is this?\n" "(A) Brain\n" "(B) Spine\n" "(C) Abdomen"),
+                },
                 {"type": "video_url", "video_url": {"url": "file:///path/to/your/mri_video.mp4"}},
             ],
         },
@@ -44,12 +41,13 @@ PROMPTS = [
 # Main
 # =============================================================================
 
+
 def main():
     config = load_config("config.yml") if os.path.isfile("config.yml") else {}
 
     model_name = config.get("model_id", "Qwen/Qwen3-VL-8B-Instruct")
-    use_lora   = config.get("use_lora", False)
-    lora_cfg   = config.get("lora_path")
+    use_lora = config.get("use_lora", False)
+    lora_cfg = config.get("lora_path")
 
     lora_path = None
     if lora_cfg is not None:
