@@ -92,7 +92,7 @@ save_total_limit: 3
 save_only_model: true     # skip optimizer state to keep checkpoint size manageable
 logging_steps: 1
 log_save_platform: "wandb"
-wandb_project: "dynamic_route"
+wandb_project: "TaLoS"
 wandb_run_name: "${dataset_name}_talos"
 
 # =============================================================================

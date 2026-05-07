@@ -36,6 +36,9 @@ def apply_gradient_masks(model, masks: dict[str, torch.Tensor]) -> list:
     param_dict = dict(model.named_parameters())
 
     for mask_name, mask in masks.items():
+        # Add .weight/.bias to the mask
+        if "weight" not in mask_name:
+            mask_name = mask_name + ".weight"
         # Try name as-is, then with 'module.' prefix, then by suffix.
         param = param_dict.get(mask_name)
         if param is None:
