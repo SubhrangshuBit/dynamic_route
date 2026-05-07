@@ -30,11 +30,8 @@ import yaml
 
 # Project root on path so lib/attr/utils are importable.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# attr/ scripts use flat imports (no package __init__); add attr/ to path too.
-_attr_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "attr")
-sys.path.insert(0, _attr_dir)
 
-from compute_attr import _build_batch, _run_sample  # noqa: E402 (from attr/)
+from attr.compute_attr import _build_batch, _run_sample  # noqa: E402
 from lib.dataset import RadiologyDataset
 from lib.model import _expand_lora_targets, load_model
 from lib.trainer import MRIVideoDataset
