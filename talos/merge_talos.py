@@ -51,20 +51,25 @@ def _merge_tag(finetuned_paths: list[str], scaling_coef: float) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Merge TALOS task vectors.")
-    parser.add_argument("--config", default="talos/talos_config.yml",
-                        help="Path to talos_config.yml.")
-    parser.add_argument("--finetuned_paths", nargs="+", required=True,
-                        help="Paths to fine-tuned HF checkpoints (one per disease).")
-    parser.add_argument("--scaling_coef", type=float, default=None,
-                        help="Uniform scaling coefficient for each task vector.")
-    parser.add_argument("--out_path", type=str, default=None,
-                        help="Output directory for merged checkpoint (auto-generated if omitted).")
+    parser.add_argument("--config", default="talos/talos_config.yml", help="Path to talos_config.yml.")
+    parser.add_argument(
+        "--finetuned_paths", nargs="+", required=True, help="Paths to fine-tuned HF checkpoints (one per disease)."
+    )
+    parser.add_argument(
+        "--scaling_coef", type=float, default=None, help="Uniform scaling coefficient for each task vector."
+    )
+    parser.add_argument(
+        "--out_path",
+        type=str,
+        default=None,
+        help="Output directory for merged checkpoint (auto-generated if omitted).",
+    )
     args = parser.parse_args()
 
     config = load_config(args.config) if os.path.isfile(args.config) else {}
 
     pretrained_id = config.get("model_id", "Qwen/Qwen3.5-4B")
-    scaling_coef  = args.scaling_coef
+    scaling_coef = args.scaling_coef
     if scaling_coef is None:
         scaling_coef = float(config.get("talos_scaling_coef", 0.3))
 
@@ -88,7 +93,7 @@ def main() -> None:
         f"              output      : {out_path}"
     )
 
-    task_vectors  = [create_task_vector(pretrained_id, p) for p in finetuned_paths]
+    task_vectors = [create_task_vector(pretrained_id, p) for p in finetuned_paths]
     scaling_coefs = [scaling_coef] * len(task_vectors)
 
     apply_task_vectors(pretrained_id, task_vectors, scaling_coefs, out_path)

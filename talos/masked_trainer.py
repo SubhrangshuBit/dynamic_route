@@ -46,10 +46,7 @@ def apply_gradient_masks(model, masks: dict[str, torch.Tensor]) -> list:
                     param = p
                     break
         if param is None:
-            print(
-                f"[masked_trainer] WARNING: '{mask_name}' not found in model "
-                f"— mask skipped."
-            )
+            print(f"[masked_trainer] WARNING: '{mask_name}' not found in model " f"— mask skipped.")
             continue
 
         mask_bool = mask.bool().cpu()
@@ -62,7 +59,7 @@ def apply_gradient_masks(model, masks: dict[str, torch.Tensor]) -> list:
         handles.append(param.register_hook(_hook))
 
     n_frozen = sum((~m).sum().item() for m in masks.values())
-    n_total  = sum(m.numel() for m in masks.values())
+    n_total = sum(m.numel() for m in masks.values())
     print(
         f"[masked_trainer] Hooks registered on {len(handles)}/{len(masks)} parameters. "
         f"Frozen elements: {n_frozen:,} / {n_total:,} "

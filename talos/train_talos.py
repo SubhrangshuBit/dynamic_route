@@ -53,19 +53,19 @@ def _unfreeze_target_modules(model, target_modules: list[str]) -> int:
 
 
 def main(config: dict, score_only: bool = False) -> None:
-    dataset_name       = config["dataset_name"]
+    dataset_name = config["dataset_name"]
     train_dataset_path = config["train_dataset_path"].format(dataset_name=dataset_name)
-    val_dataset_path   = config["val_dataset_path"].format(dataset_name=dataset_name)
+    val_dataset_path = config["val_dataset_path"].format(dataset_name=dataset_name)
     num_training_epoch = config["num_training_epoch"]
-    task               = config.get("task", "QA")
+    task = config.get("task", "QA")
 
-    sparsity   = float(config.get("talos_sparsity", 0.9))
-    n_samples  = int(config.get("talos_n_samples", 64))
-    mask_tmpl  = config.get(
+    sparsity = float(config.get("talos_sparsity", 0.9))
+    n_samples = int(config.get("talos_n_samples", 64))
+    mask_tmpl = config.get(
         "talos_mask_path",
         "dataset/talos_masks/{dataset_name}_weight_masks.pt",
     )
-    mask_path  = mask_tmpl.format(dataset_name=dataset_name)
+    mask_path = mask_tmpl.format(dataset_name=dataset_name)
 
     # ── Step 1: Compute or load masks ─────────────────────────────────────────
     if os.path.isfile(mask_path):
@@ -91,8 +91,13 @@ def main(config: dict, score_only: bool = False) -> None:
 
         calib_ds = MRIVideoDataset(RadiologyDataset(train_dataset_path), config, processor)
         masks = compute_weight_masks(
-            score_model, target_modules, calib_ds, config, processor,
-            sparsity=sparsity, n_samples=n_samples,
+            score_model,
+            target_modules,
+            calib_ds,
+            config,
+            processor,
+            sparsity=sparsity,
+            n_samples=n_samples,
         )
 
         os.makedirs(os.path.dirname(os.path.abspath(mask_path)), exist_ok=True)
@@ -122,7 +127,7 @@ def main(config: dict, score_only: bool = False) -> None:
     # ── Step 4: Train ─────────────────────────────────────────────────────────
     print("[talos] Starting training ...")
     train_dataset = load_dataset(train_dataset_path, config, processor)
-    eval_dataset  = load_dataset(val_dataset_path,   config, processor)
+    eval_dataset = load_dataset(val_dataset_path, config, processor)
 
     trainer = trainer_loader(
         config,
@@ -143,10 +148,8 @@ def main(config: dict, score_only: bool = False) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("config", nargs="?", default="talos/talos_config.yml",
-                        help="Path to TALOS YAML config.")
-    parser.add_argument("--score-only", action="store_true",
-                        help="Only compute masks; skip training.")
+    parser.add_argument("config", nargs="?", default="talos/talos_config.yml", help="Path to TALOS YAML config.")
+    parser.add_argument("--score-only", action="store_true", help="Only compute masks; skip training.")
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -155,6 +158,7 @@ if __name__ == "__main__":
 
     if not args.score_only:
         import wandb
+
         wandb.init(
             project=config.get("wandb_project", "dynamic_route"),
             name=config.get("wandb_run_name", f"{dataset_name}_talos"),
@@ -172,7 +176,7 @@ if __name__ == "__main__":
     print(f"GPUs available: {n_gpu} ({os.getenv('CUDA_VISIBLE_DEVICES')})\n")
 
     now = datetime.now()
-    log_dir  = os.path.join(logs_dir + "train", now.strftime("%Y-%m-%d"))
+    log_dir = os.path.join(logs_dir + "train", now.strftime("%Y-%m-%d"))
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, now.strftime("%H-%M-%S.log"))
 

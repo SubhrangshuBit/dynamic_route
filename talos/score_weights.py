@@ -40,9 +40,7 @@ from lib.model import _expand_lora_targets, load_model
 from lib.trainer import MRIVideoDataset
 
 
-def _get_target_weight_params(
-    model, target_modules: list[str]
-) -> dict[str, torch.nn.Parameter]:
+def _get_target_weight_params(model, target_modules: list[str]) -> dict[str, torch.nn.Parameter]:
     """Map fully-resolved module name → weight Parameter for each target module."""
     result = {}
     target_set = set(target_modules)
@@ -87,8 +85,7 @@ def compute_weight_masks(
     param_map = _get_target_weight_params(model, target_modules)
     if not param_map:
         raise RuntimeError(
-            "[score_weights] No target parameters found. "
-            "Verify talos_target_modules match model named_modules."
+            "[score_weights] No target parameters found. " "Verify talos_target_modules match model named_modules."
         )
     print(f"[score_weights] Scoring {len(param_map)} target weight parameters")
 
@@ -98,10 +95,7 @@ def compute_weight_masks(
     for param in param_map.values():
         param.requires_grad_(True)
 
-    scores = {
-        name: torch.zeros_like(param, dtype=torch.float32)
-        for name, param in param_map.items()
-    }
+    scores = {name: torch.zeros_like(param, dtype=torch.float32) for name, param in param_map.items()}
     storage: dict = {}  # required by _run_sample signature
 
     n_ok = 0
@@ -130,9 +124,7 @@ def compute_weight_masks(
             print(f"[score_weights] {n_ok}/{n_samples} calibration samples done")
 
     if n_ok == 0:
-        raise RuntimeError(
-            "[score_weights] No calibration samples succeeded — check dataset and model."
-        )
+        raise RuntimeError("[score_weights] No calibration samples succeeded — check dataset and model.")
     print(f"[score_weights] Calibration complete: {n_ok} samples")
 
     # Restore no-grad state.
@@ -156,10 +148,7 @@ def compute_weight_masks(
         n_total += mask.numel()
 
     pct = 100.0 * n_active / max(n_total, 1)
-    print(
-        f"[score_weights] Active (updatable) elements: "
-        f"{n_active:,} / {n_total:,} ({pct:.1f}%)"
-    )
+    print(f"[score_weights] Active (updatable) elements: " f"{n_active:,} / {n_total:,} ({pct:.1f}%)")
     return masks
 
 
@@ -181,8 +170,13 @@ def main(config_path, json_path, out_path, sparsity, n_samples):
     print(f"[score_weights] Calibration dataset: {len(dataset)} samples")
 
     masks = compute_weight_masks(
-        model, target_modules, dataset, config, processor,
-        sparsity=sparsity, n_samples=n_samples,
+        model,
+        target_modules,
+        dataset,
+        config,
+        processor,
+        sparsity=sparsity,
+        n_samples=n_samples,
     )
 
     del model, dataset
@@ -195,9 +189,9 @@ def main(config_path, json_path, out_path, sparsity, n_samples):
 
 if __name__ == "__main__":
     _config = sys.argv[1] if len(sys.argv) > 1 else "talos/talos_config.yml"
-    _json   = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/Hemorrhage/NACC_DATA_train.json"
-    _out    = sys.argv[3] if len(sys.argv) > 3 else "dataset/talos_masks/Hemorrhage_weight_masks.pt"
-    _sp     = float(sys.argv[4]) if len(sys.argv) > 4 else 0.9
-    _ns     = int(sys.argv[5])   if len(sys.argv) > 5 else 64
+    _json = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/Hemorrhage/NACC_DATA_train.json"
+    _out = sys.argv[3] if len(sys.argv) > 3 else "dataset/talos_masks/Hemorrhage_weight_masks.pt"
+    _sp = float(sys.argv[4]) if len(sys.argv) > 4 else 0.9
+    _ns = int(sys.argv[5]) if len(sys.argv) > 5 else 64
 
     main(_config, _json, _out, _sp, _ns)

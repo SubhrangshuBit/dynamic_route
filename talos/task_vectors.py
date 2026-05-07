@@ -17,7 +17,6 @@ import torch
 from safetensors.torch import load_file, save_file
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
@@ -29,20 +28,14 @@ def _load_hf_state_dict(path: str) -> dict[str, torch.Tensor]:
     Prefers safetensors shards; falls back to pytorch_model .bin files.
     All tensors returned on CPU as float32.
     """
-    shards = sorted(
-        f for f in os.listdir(path)
-        if f.endswith(".safetensors") and f.startswith("model")
-    )
+    shards = sorted(f for f in os.listdir(path) if f.endswith(".safetensors") and f.startswith("model"))
     if shards:
         sd: dict[str, torch.Tensor] = {}
         for fn in shards:
             sd.update(load_file(os.path.join(path, fn), device="cpu"))
         return {k: v.float() for k, v in sd.items()}
 
-    bins = sorted(
-        f for f in os.listdir(path)
-        if f.endswith(".bin") and f.startswith("pytorch_model")
-    )
+    bins = sorted(f for f in os.listdir(path) if f.endswith(".bin") and f.startswith("pytorch_model"))
     if bins:
         sd = {}
         for fn in bins:
@@ -102,10 +95,7 @@ def create_task_vector(
     del ft_sd, pre_sd
     gc.collect()
 
-    print(
-        f"[task_vectors] Task vector built: {len(task_vector)} params, "
-        f"{n_nonzero} with non-zero delta."
-    )
+    print(f"[task_vectors] Task vector built: {len(task_vector)} params, " f"{n_nonzero} with non-zero delta.")
     return task_vector
 
 
