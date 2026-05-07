@@ -15,21 +15,22 @@ Output mask convention:
 
 Usage (standalone):
     python talos/score_weights.py talos/talos_config.yml \\
-        dataset/naccqa/Hemorrhage/NACC_DATA_train.json \\
+        dataset/naccqa/NACC_ATTR_DATA.json \\
+        Hemorrhage \\
         dataset/talos_masks/Hemorrhage_weight_masks.pt \\
         0.9 64
 """
 
 import gc
+import json
 import os
 import sys
 import tempfile
+from collections import defaultdict
 
 import torch
 import yaml
-
-# Project root on path so lib/attr/utils are importable.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from torch.utils.data import Subset
 
 from attr.compute_attr import _build_batch, _run_sample  # noqa: E402
 from lib.dataset import RadiologyDataset
@@ -149,7 +150,18 @@ def compute_weight_masks(
     return masks
 
 
-def main(config_path, json_path, out_path, sparsity, n_samples):
+def main(config_path, calib_path, disease, out_path, sparsity, n_samples):
+    """
+    Standalone entry point.
+
+    Args:
+        config_path:  Path to talos_config.yml.
+        calib_path:   Path to unified calibration JSON (NACC_ATTR_DATA.json).
+        disease:      Disease name to filter from the calibration set.
+        out_path:     Where to save the mask .pt file.
+        sparsity:     Fraction of elements to freeze.
+        n_samples:    Calibration backward passes.
+    """
     with open(config_path) as f:
         config = yaml.safe_load(f)
 
@@ -157,23 +169,37 @@ def main(config_path, json_path, out_path, sparsity, n_samples):
 
     print(f"[score_weights] Loading base model: {config['model_id']}")
     model, processor = load_model(score_config)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = model.to(device)
     model.eval()
 
     patterns = config.get("talos_target_modules", config.get("lora_target_modules", []))
     target_modules = _expand_lora_targets(model, patterns)
     print(f"[score_weights] Resolved {len(target_modules)} target modules")
 
-    dataset = MRIVideoDataset(RadiologyDataset(json_path), config, processor)
-    print(f"[score_weights] Calibration dataset: {len(dataset)} samples")
+    # Filter calibration JSON to the requested disease (mirrors compute_fim_scores.py).
+    with open(calib_path) as f:
+        raw_records: list[dict] = json.load(f)
+    id_to_disease = {
+        r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown")
+        for r in raw_records
+    }
+    raw_ds   = RadiologyDataset(calib_path)
+    video_ds = MRIVideoDataset(raw_ds, config, processor)
+    disease_indices = [
+        i for i, r in enumerate(raw_ds.data)
+        if id_to_disease.get(r.get("ID", r.get("NACCID", "")), "unknown") == disease
+    ]
+    if not disease_indices:
+        raise RuntimeError(
+            f"[score_weights] No calibration samples for disease='{disease}' in {calib_path}"
+        )
+    dataset = Subset(video_ds, disease_indices)
+    print(f"[score_weights] Calibration subset: {len(dataset)} samples for '{disease}'")
 
     masks = compute_weight_masks(
-        model,
-        target_modules,
-        dataset,
-        config,
-        processor,
-        sparsity=sparsity,
-        n_samples=n_samples,
+        model, target_modules, dataset, config, processor,
+        sparsity=sparsity, n_samples=n_samples,
     )
 
     del model, dataset
@@ -185,10 +211,11 @@ def main(config_path, json_path, out_path, sparsity, n_samples):
 
 
 if __name__ == "__main__":
-    _config = sys.argv[1] if len(sys.argv) > 1 else "talos/talos_config.yml"
-    _json = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/Hemorrhage/NACC_DATA_train.json"
-    _out = sys.argv[3] if len(sys.argv) > 3 else "dataset/talos_masks/Hemorrhage_weight_masks.pt"
-    _sp = float(sys.argv[4]) if len(sys.argv) > 4 else 0.9
-    _ns = int(sys.argv[5]) if len(sys.argv) > 5 else 64
+    _config  = sys.argv[1] if len(sys.argv) > 1 else "talos/talos_config.yml"
+    _calib   = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/NACC_ATTR_DATA.json"
+    _disease = sys.argv[3] if len(sys.argv) > 3 else "Hemorrhage"
+    _out     = sys.argv[4] if len(sys.argv) > 4 else "dataset/talos_masks/Hemorrhage_weight_masks.pt"
+    _sp      = float(sys.argv[5]) if len(sys.argv) > 5 else 0.9
+    _ns      = int(sys.argv[6])   if len(sys.argv) > 6 else 64
 
-    main(_config, _json, _out, _sp, _ns)
+    main(_config, _calib, _disease, _out, _sp, _ns)

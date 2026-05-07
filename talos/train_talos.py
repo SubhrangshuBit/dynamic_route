@@ -23,13 +23,17 @@ Usage:
 
 import argparse
 import gc
+import json
 import logging
 import os
 import sys
+from collections import defaultdict
 from datetime import datetime
 
 import torch
+import torch.distributed as dist
 import yaml
+from torch.utils.data import Subset
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -39,6 +43,39 @@ from lib.trainer import MRIVideoDataset, trainer_loader
 from talos.masked_trainer import apply_gradient_masks
 from talos.score_weights import compute_weight_masks
 from utils.io import CustomStream, load_config, load_dataset, seed_everything
+
+
+def _load_calibration_subset(calib_path: str, disease: str, config: dict, processor):
+    """
+    Load the unified calibration JSON (NACC_ATTR_DATA.json), filter to records
+    whose "disease" field matches the current disease, and return a Subset of
+    MRIVideoDataset.  Mirrors the per-disease filtering in compute_fim_scores.py.
+    """
+    with open(calib_path) as f:
+        raw_records: list[dict] = json.load(f)
+
+    id_to_disease = {
+        r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown")
+        for r in raw_records
+    }
+
+    raw_ds   = RadiologyDataset(calib_path)
+    video_ds = MRIVideoDataset(raw_ds, config, processor)
+
+    disease_indices: list[int] = []
+    for i, record in enumerate(raw_ds.data):
+        sid = record.get("ID", record.get("NACCID", ""))
+        if id_to_disease.get(sid, "unknown") == disease:
+            disease_indices.append(i)
+
+    if not disease_indices:
+        raise RuntimeError(
+            f"[talos] No calibration samples found for disease='{disease}' "
+            f"in {calib_path}. Check that the file was built with create_calibration.py."
+        )
+
+    print(f"[talos] Calibration subset: {len(disease_indices)} samples for '{disease}'")
+    return Subset(video_ds, disease_indices)
 
 
 def _unfreeze_target_modules(model, target_modules: list[str]) -> int:
@@ -59,37 +96,35 @@ def main(config: dict, score_only: bool = False) -> None:
     num_training_epoch = config["num_training_epoch"]
     task = config.get("task", "QA")
 
-    sparsity = float(config.get("talos_sparsity", 0.9))
-    n_samples = int(config.get("talos_n_samples", 64))
-    mask_tmpl = config.get(
+    sparsity   = float(config.get("talos_sparsity", 0.9))
+    n_samples  = int(config.get("talos_n_samples", 64))
+    calib_path = config.get("talos_calibration_path", "dataset/naccqa/NACC_ATTR_DATA.json")
+    mask_tmpl  = config.get(
         "talos_mask_path",
         "dataset/talos_masks/{dataset_name}_weight_masks.pt",
     )
-    mask_path = mask_tmpl.format(dataset_name=dataset_name)
+    mask_path  = mask_tmpl.format(dataset_name=dataset_name)
 
     # ── Step 1: Compute or load masks ─────────────────────────────────────────
-    if os.path.isfile(mask_path):
-        print(f"[talos] Loading existing masks from {mask_path}")
-        masks = torch.load(mask_path, map_location="cpu", weights_only=True)
-        # Still need target_modules; resolve via temporary model load.
-        _score_cfg = {**config, "use_lora": False, "attn_implementation": "eager"}
-        _tmp, processor = load_model(_score_cfg)
-        patterns = config.get("talos_target_modules", config.get("lora_target_modules", []))
-        target_modules = _expand_lora_targets(_tmp, patterns)
-        del _tmp
-        gc.collect()
-        torch.cuda.empty_cache()
-    else:
-        print("[talos] Computing weight masks on calibration data ...")
-        score_cfg = {**config, "use_lora": False, "attn_implementation": "eager"}
+    # Only rank 0 computes and writes masks; other ranks wait, then load.
+    _is_main = not dist.is_initialized() or dist.get_rank() == 0
+    _device = torch.device(f"cuda:{torch.cuda.current_device()}" if torch.cuda.is_available() else "cpu")
+
+    # Always need target_modules (for unfreezing later); resolve on rank 0
+    # from the score model config, then broadcast via the saved mask file.
+    score_cfg = {**config, "use_lora": False, "attn_implementation": "eager"}
+
+    if _is_main and not os.path.isfile(mask_path):
+        print("[talos] Rank 0: computing weight masks on calibration data ...")
         score_model, processor = load_model(score_cfg)
+        score_model = score_model.to(_device)
         score_model.eval()
 
         patterns = config.get("talos_target_modules", config.get("lora_target_modules", []))
         target_modules = _expand_lora_targets(score_model, patterns)
         print(f"[talos] Resolved {len(target_modules)} target modules")
 
-        calib_ds = MRIVideoDataset(RadiologyDataset(train_dataset_path), config, processor)
+        calib_ds = _load_calibration_subset(calib_path, dataset_name, config, processor)
         masks = compute_weight_masks(
             score_model,
             target_modules,
@@ -107,6 +142,21 @@ def main(config: dict, score_only: bool = False) -> None:
         del score_model, calib_ds
         gc.collect()
         torch.cuda.empty_cache()
+
+    # All ranks sync here, then load masks and resolve target_modules.
+    if dist.is_initialized():
+        dist.barrier()
+
+    print(f"[talos] Loading masks from {mask_path}")
+    masks = torch.load(mask_path, map_location="cpu", weights_only=True)
+
+    # Resolve target_modules for unfreezing (cheap CPU-only load).
+    _tmp, processor = load_model(score_cfg)
+    patterns = config.get("talos_target_modules", config.get("lora_target_modules", []))
+    target_modules = _expand_lora_targets(_tmp, patterns)
+    del _tmp
+    gc.collect()
+    torch.cuda.empty_cache()
 
     if score_only:
         print("[talos] --score-only: done.")

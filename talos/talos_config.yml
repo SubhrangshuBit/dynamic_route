@@ -33,6 +33,7 @@ talos_target_modules:
 
 talos_sparsity: 0.9       # fraction of target elements to FREEZE (90% frozen, 10% updated)
 talos_n_samples: 64       # calibration backward passes for sensitivity scoring
+talos_calibration_path: "dataset/naccqa/NACC_ATTR_DATA.json"  # unified calibration JSON (all diseases)
 talos_mask_path: "dataset/talos_masks/{dataset_name}_weight_masks.pt"
 talos_scaling_coef: 0.3   # per-task-vector scaling coefficient at merge time
 
