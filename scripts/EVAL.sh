@@ -38,7 +38,7 @@ export TOKENIZERS_PARALLELISM=false                                    # Disable
 export PYTORCH_ALLOC_CONF=expandable_segments:True                     # Reduce memory fragmentation
 export CUBLAS_WORKSPACE_CONFIG=:4096:8                                  # Deterministic cuBLAS ops
 export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
-export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 
 # Print GPU information  (mirrors MAIN.sh)
 FIRST_GPU=$(echo "$CUDA_VISIBLE_DEVICES" | cut -d',' -f1)
@@ -50,10 +50,33 @@ echo "Using $NUM_GPUS GPUs"
 
 # Evaluate with accelerate + DeepSpeed  (matches MAIN.sh accelerate launch pattern;
 # uses ds_config_inference.json — ZeRO-0 + bf16 with no training-specific settings)
-accelerate launch \
-  --num_processes $NUM_GPUS \
-  --num_machines 1 \
-  --gpu_ids "$CUDA_VISIBLE_DEVICES" \
-  --mixed_precision bf16 \
-  --deepspeed_config_file configs/ds_config_inference.json \
-  eval/evaluate.py
+# accelerate launch \
+#   --num_processes $NUM_GPUS \
+#   --num_machines 1 \
+#   --gpu_ids "$CUDA_VISIBLE_DEVICES" \
+#   --mixed_precision bf16 \
+#   --deepspeed_config_file configs/ds_config_inference.json \
+#   eval/evaluate.py
+
+# Evaluate TaLoS
+# ds="Hemorrhage"
+# exp="talos_baseline"
+# ckpt="checkpoint-40"
+# result_dir="results/${exp}/${ds}/"
+# logs_save_dir="save_folder/logs/${exp}/${ds}/"
+# model_path="save_folder/checkpoints/${exp}/${ds}/${ckpt}"
+
+# accelerate launch \
+#   --num_processes $NUM_GPUS \
+#   --num_machines 1 \
+#   --gpu_ids "$CUDA_VISIBLE_DEVICES" \
+#   --mixed_precision bf16 \
+#   --deepspeed_config_file configs/ds_config_inference.json \
+#   talos/evaluate_talos.py \
+#     --model_path    ${model_path} \
+#     --config        talos/talos_config.yml \
+#     --dataset_name  ${ds} \
+#     --dataset_path  dataset/naccqa/${ds}/NACC_DATA_test.json \
+#     --result_dir    ${result_dir} \
+#     --logs_save_dir ${logs_save_dir} \
+#     --video_folder  vllm_cache/${ds}
