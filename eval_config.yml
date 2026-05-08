@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "Hemorrhage"
-experiment_name: 'ablation_K7'
+dataset_name: "TemporalAtrophy"
+experiment_name: 'ablation_K15'
 
 # =============================================================================
 # Model

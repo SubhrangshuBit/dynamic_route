@@ -84,17 +84,17 @@ EOF
 # == CUSTOM submit JOBS ========================================================
 # submit "zero_shot" "WhiteMatterHyperintensity"
 
-submit "ablation_K7" "Hemorrhage" "checkpoint-500"
-submit "ablation_K7" "Hemorrhage" "checkpoint-520"
-submit "ablation_K7" "Hemorrhage" "checkpoint-620"
+# submit "ablation_K15" "Hemorrhage" "checkpoint-160"
+# submit "ablation_K15" "Hemorrhage" "checkpoint-180"
+# submit "ablation_K15" "Hemorrhage" "checkpoint-240"
 
-submit "ablation_K7" "TemporalAtrophy" "checkpoint-280"
-submit "ablation_K7" "TemporalAtrophy" "checkpoint-320"
-submit "ablation_K7" "TemporalAtrophy" "checkpoint-360"
+submit "ablation_K15" "TemporalAtrophy" "checkpoint-520"
+submit "ablation_K15" "TemporalAtrophy" "checkpoint-540"
+submit "ablation_K15" "TemporalAtrophy" "checkpoint-620"
 
-submit "ablation_K7" "FrontalAtrophy" "checkpoint-460"
-submit "ablation_K7" "FrontalAtrophy" "checkpoint-560"
-submit "ablation_K7" "FrontalAtrophy" "checkpoint-640"
+# submit "ablation_K15" "FrontalAtrophy" "checkpoint-140"
+# submit "ablation_K15" "FrontalAtrophy" "checkpoint-160"
+# submit "ablation_K15" "FrontalAtrophy" "checkpoint-240"
 
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do

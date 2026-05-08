@@ -82,6 +82,8 @@ EOF
 }
 
 # == Submit jobs ================================================================
-# submit "Hemorrhage"     "checkpoint-300"
+submit "Hemorrhage"     "checkpoint-40"
+submit "Hemorrhage"     "checkpoint-120"
+submit "Hemorrhage"     "checkpoint-140"
 # submit "TemporalAtrophy" "checkpoint-300"
 # submit "FrontalAtrophy"  "checkpoint-300"
