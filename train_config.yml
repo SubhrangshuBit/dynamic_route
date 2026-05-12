@@ -47,10 +47,11 @@ lora_alpha_pattern:
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
 lora_top_k_algo: "top-grads" # "all"
-lora_top_k: 15
+lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"   # omit or "default" for standard PEFT init
-lora_grad_projection: false        # omit or false to skip projection hooks
+lora_init_mode: "null_space"   # omit or "default" for standard PEFT init
+lora_grad_projection: true       # omit or false to skip projection hooks
+lora_grad_projection_steps: 100  # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -129,7 +130,7 @@ weight_decay: 0.05
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
-early_stopping_patience: 5
+early_stopping_patience: 7
 
 # Precision (bf16 recommended for Ampere+ GPUs)
 fp16: False

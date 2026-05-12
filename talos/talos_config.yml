@@ -31,7 +31,7 @@ talos_target_modules:
   - "model.language_model.layers.*.linear_attn.in_proj_qkv"
   - "model.language_model.layers.*.linear_attn.out_proj"
 
-talos_sparsity: 0.9       # fraction of target elements to FREEZE (90% frozen, 10% updated)
+talos_sparsity: 0.7       # fraction of target elements to FREEZE (90% frozen, 10% updated)
 talos_n_samples: 64       # calibration backward passes for sensitivity scoring
 talos_calibration_path: "dataset/naccqa/NACC_ATTR_DATA.json"  # unified calibration JSON (all diseases)
 talos_mask_path: "dataset/talos_masks/{dataset_name}_weight_masks.pt"
@@ -70,14 +70,14 @@ attn_implementation: "flash_attention_2"
 
 # Full fine-tuning uses a lower LR than LoRA (paper: 1e-5)
 optim: "adamw_torch"
-learning_rate: 0.00001
+learning_rate: 0.00005
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.05
-weight_decay: 0.05
+weight_decay: 0.10
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: true
-early_stopping_patience: 5
+early_stopping_patience: 7
 
 fp16: false
 bf16: true

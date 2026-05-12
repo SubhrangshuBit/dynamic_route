@@ -256,6 +256,37 @@ class _FilteredWandbCallback(WandbCallback):
 
 
 # =============================================================================
+# Gradient projection phase callback
+# =============================================================================
+
+
+class _GradProjectionPhaseCallback(TrainerCallback):
+    """
+    Remove LoRA gradient-projection hooks after a fixed number of optimizer steps.
+
+    For the first `proj_steps` steps the hooks project lora_A/lora_B gradients
+    onto the row/column space of the frozen base weight W_0 (projected GD).
+    After step `proj_steps` the hooks are removed and training continues with
+    standard (unprojected) gradient descent for the remainder of training.
+    """
+
+    def __init__(self, hook_handles: list, proj_steps: int):
+        self._handles = hook_handles
+        self._proj_steps = proj_steps
+        self._removed = False
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if self._removed or state.global_step < self._proj_steps:
+            return
+        for h in self._handles:
+            h.remove()
+        self._handles.clear()
+        self._removed = True
+        if not args.local_rank or args.local_rank in (-1, 0):
+            print(f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD")
+
+
+# =============================================================================
 # Top-k checkpoint management
 # =============================================================================
 
@@ -663,6 +694,11 @@ def trainer_loader(
                 greater_is_better=True,
             )
         )
+    proj_steps = config.get("lora_grad_projection_steps", None)
+    if config.get("lora_grad_projection", False) and proj_steps is not None:
+        hook_handles = getattr(model, "_lora_proj_hooks", [])
+        if hook_handles:
+            callbacks.append(_GradProjectionPhaseCallback(hook_handles, proj_steps=int(proj_steps)))
 
     return QATrainer(
         model=model,
