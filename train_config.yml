@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "TemporalAtrophy"
-experiment_name: 'ablation_K15'
+dataset_name: "Hemorrhage"
+experiment_name: 'ALL_LORA_HighVis'
 
 # =============================================================================
 # Model
@@ -15,15 +15,15 @@ model_id: "Qwen/Qwen3.5-4B"
 use_lora: True
 
 # Default rank/alpha (used for vision encoder blocks)
-lora_r: 8
-lora_alpha: 16
+# lora_r: 8
+# lora_alpha: 16
 lora_dropout: 0.10   # Increased from 0.05 to reduce majority-class overfitting
 
 # Per-module rank/alpha overrides (keys are regex patterns)
 # Patterns are matched in order; the first match wins.
 lora_rank_pattern:
   # Vision encoder attention (qkv fused)
-  '.*visual\.blocks\..*\.attn\.qkv.*': 8
+  '.*visual\.blocks\..*\.attn\.qkv.*': 16
   # Vision-language merger MLP
   '.*visual_merger\.mlp\..*': 8
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
@@ -32,7 +32,7 @@ lora_rank_pattern:
   '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 lora_alpha_pattern:
   # Vision encoder attention
-  '.*visual\.blocks\..*\.attn\.qkv.*': 16
+  '.*visual\.blocks\..*\.attn\.qkv.*': 32
   # Vision-language merger MLP
   '.*visual_merger\.mlp\..*': 16
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
@@ -46,11 +46,12 @@ lora_alpha_pattern:
 #   "random" – randomly sample lora_top_k modules without replacement.
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
-lora_top_k_algo: "top-grads" # "all"
+lora_top_k_algo: "all" # "all"
 lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "null_space"   # omit or "default" for standard PEFT init
-lora_grad_projection: true       # omit or false to skip projection hooks
+lora_init_mode: "default"   # omit or "default" for standard PEFT init
+lora_proj_space: "column_space"       # projection space, default is column
+lora_grad_projection: false       # omit or false to skip projection hooks
 lora_grad_projection_steps: 100  # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:

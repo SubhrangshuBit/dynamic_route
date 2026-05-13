@@ -14,7 +14,7 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 submit() {
     local exp="$1" ds="$2" ckpt="${3:-}"
 
-    local job_name="eval_${exp}_${ds}${ckpt:+_${ckpt}}"
+    local job_name="EV_${exp}_${ds}${ckpt:+_${ckpt}}"
     local log_dir="logs/${exp}/${ds}"
     local result_dir="results/${exp}/${ds}/"
     local logs_save_dir="save_folder/logs/${exp}/${ds}/"
@@ -84,36 +84,20 @@ EOF
 # == CUSTOM submit JOBS ========================================================
 # submit "zero_shot" "WhiteMatterHyperintensity"
 
-# submit "ablation_K15" "Hemorrhage" "checkpoint-160"
-# submit "ablation_K15" "Hemorrhage" "checkpoint-180"
-# submit "ablation_K15" "Hemorrhage" "checkpoint-240"
+# submit "ALL_LORA" "Hemorrhage" "checkpoint-200"
+# submit "ALL_LORA" "Hemorrhage" "checkpoint-300"
+# submit "ALL_LORA" "Hemorrhage" "checkpoint-360"
 
-submit "ablation_K15" "TemporalAtrophy" "checkpoint-520"
-submit "ablation_K15" "TemporalAtrophy" "checkpoint-540"
-submit "ablation_K15" "TemporalAtrophy" "checkpoint-620"
+# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-260"
+# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-280"
+# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-340"
 
-# submit "ablation_K15" "FrontalAtrophy" "checkpoint-140"
-# submit "ablation_K15" "FrontalAtrophy" "checkpoint-160"
-# submit "ablation_K15" "FrontalAtrophy" "checkpoint-240"
+# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-300"
+# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-360"
+# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-440"
 
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
     # submit "zero_shot" "$ds"
-# done
-
-# ── experiment_A ─────────────────────────────────────────────────────────────
-# submit "experiment_A" "Hemorrhage"     "checkpoint-100"
-# submit "experiment_A" "FrontalAtrophy" "checkpoint-100"
-
-# for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-#     submit "experiment_A" "$ds" "checkpoint-200"
-#     submit "experiment_A" "$ds" "checkpoint-300"
-# done
-
-# # ── experiment_B ─────────────────────────────────────────────────────────────
-# for ckpt in checkpoint-100 checkpoint-200 checkpoint-300; do
-#     for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-#         submit "experiment_B" "$ds" "$ckpt"
-#     done
 # done
 

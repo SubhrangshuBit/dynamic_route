@@ -94,7 +94,8 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
     modality_keys, volumes_per_modality = select_slices(sample=example, sample_key=sample_key, num_slice=num_slice)
     if not modality_keys:
         return (
-            [{"type": "text", "text": f"{context}\nMRI Study:\n- Available MR sequences: none.\n"}],
+            # [{"type": "text", "text": f"{context}\nMRI Study:\n- Available MR sequences: none.\n"}],
+            [{"type": "text", "text": f"MRI Study:\n- Available MR sequences: none.\n"}],
             [],
             [],
         )
@@ -104,7 +105,8 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
         volumes_per_modality = volumes_per_modality[:min_len]
 
     content_chunks = [
-        {"type": "text", "text": f"{context}\nMRI Study:\n- Imaging sequences: {', '.join(modality_keys)}.\n"},
+        # {"type": "text", "text": f"{context}\nMRI Study:\n- Imaging sequences: {', '.join(modality_keys)}.\n"},
+        {"type": "text", "text": f"MRI Study:\n- Imaging sequences: {', '.join(modality_keys)}.\n"},
     ]
     videos, video_metadata = [], []
     for modality_name, volumes in zip(modality_keys, volumes_per_modality):
@@ -283,7 +285,9 @@ class _GradProjectionPhaseCallback(TrainerCallback):
         self._handles.clear()
         self._removed = True
         if not args.local_rank or args.local_rank in (-1, 0):
-            print(f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD")
+            print(
+                f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD"
+            )
 
 
 # =============================================================================

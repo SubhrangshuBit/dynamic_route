@@ -411,7 +411,7 @@ def init_lora_weights(model, mode: str = "default") -> None:
     print(f"[LoRA init] Completed weight initialisation (mode={mode})")
 
 
-def register_gradient_projection_hooks(model) -> list:
+def register_gradient_projection_hooks(model, mode: str = "column_space") -> list:
     """
     Register backward hooks on every lora_A and lora_B parameter so that
     gradients are projected onto the row/column space of the frozen base weight
@@ -448,8 +448,8 @@ def register_gradient_projection_hooks(model) -> list:
         try:
             with _zero3_gather([w_param], modifier_rank=None):
                 W0_f = w_param.data.float()
-                Q_col, _ = torch.linalg.qr(W0_f)  # d_out × min(d_out, d_in)
-                Q_row, _ = torch.linalg.qr(W0_f.T)  # d_in  × min(d_out, d_in)
+                Q_col, R_col = torch.linalg.qr(W0_f)  # d_out × min(d_out, d_in)
+                Q_row, R_row = torch.linalg.qr(W0_f.T)  # d_in  × min(d_out, d_in)
         except Exception as exc:
             print(f"[LoRA proj] WARNING: QR failed for '{name}' ({exc}); skipping")
             continue
@@ -462,23 +462,44 @@ def register_gradient_projection_hooks(model) -> list:
         module.register_buffer(buf_col, Q_col, persistent=False)
         module.register_buffer(buf_row, Q_row, persistent=False)
 
+        if mode not in ("column_space", "null_space"):
+            raise ValueError("Unknown lora projection space")
+
         for adapter_name in list(module.lora_A.keys()):
             A_param = module.lora_A[adapter_name].weight  # r × d_in
             B_param = module.lora_B[adapter_name].weight  # d_out × r
 
-            def _make_A_hook(mod, bname):
-                def _hook(grad):
-                    Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                    return grad @ Q @ Q.T
+            if mode == "column_space":
 
-                return _hook
+                def _make_A_hook(mod, bname):
+                    def _hook(grad):
+                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                        return grad @ Q @ Q.T
 
-            def _make_B_hook(mod, bname):
-                def _hook(grad):
-                    Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                    return Q @ Q.T @ grad
+                    return _hook
 
-                return _hook
+                def _make_B_hook(mod, bname):
+                    def _hook(grad):
+                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                        return Q @ Q.T @ grad
+
+                    return _hook
+
+            else:  # null_space: project onto the orthogonal complement of row/column space
+
+                def _make_A_hook(mod, bname):
+                    def _hook(grad):
+                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                        return grad - grad @ Q @ Q.T
+
+                    return _hook
+
+                def _make_B_hook(mod, bname):
+                    def _hook(grad):
+                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                        return grad - Q @ Q.T @ grad
+
+                    return _hook
 
             if A_param.requires_grad:
                 handles.append(A_param.register_hook(_make_A_hook(module, buf_row)))
@@ -567,7 +588,8 @@ def load_model(config: dict):
 
         if config.get("lora_grad_projection", False):
             # Attach handles to the model so they stay alive for the full training run.
-            model._lora_proj_hooks = register_gradient_projection_hooks(model)
+            lora_proj_space = config.get("lora_proj_space", "column_space")
+            model._lora_proj_hooks = register_gradient_projection_hooks(model, mode=lora_proj_space)
 
     if config.get("train_vision_encoder", False):
         unfreeze_vision(model)

@@ -14,7 +14,7 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 submit() {
     local exp="$1" ds="$2" ckpt="${3:-}"
 
-    local job_name="train_${exp}_${ds}"
+    local job_name="TR_${exp}_${ds}"
     local log_dir="logs/${exp}/${ds}"
     local result_dir="results/${exp}/${ds}/"
     local logs_save_dir="save_folder/logs/${exp}/${ds}/"
@@ -30,7 +30,7 @@ submit() {
         -pe omp 16 \
         -m  bea \
         -l  gpus=1 \
-        -l  gpu_memory=48G \
+        -l  gpu_memory=80G \
         -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
@@ -72,4 +72,4 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "ablation_K15" "TemporalAtrophy"
+submit "ALL_LORA_HighVis" "Hemorrhage"

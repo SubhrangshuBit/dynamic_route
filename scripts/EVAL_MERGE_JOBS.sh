@@ -33,10 +33,10 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 #     "save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300"
 # )
 
-ABLATE_K7_LORA_PATHS=(
-    "save_folder/checkpoints/ablation_K7/Hemorrhage/checkpoint-620"
-    "save_folder/checkpoints/ablation_K7/TemporalAtrophy/checkpoint-360"
-    "save_folder/checkpoints/ablation_K7/FrontalAtrophy/checkpoint-640"
+ALL_LORA_PATHS=(
+    "save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300"
+    "save_folder/checkpoints/ALL_LORA/TemporalAtrophy/checkpoint-260"
+    "save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300"
 )
 
 # ── Submission helper ─────────────────────────────────────────────────────────
@@ -121,6 +121,6 @@ ALGORITHMS=(linear ties)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "ablation_K7" "$algo" "$ds" "${ABLATE_K7_LORA_PATHS[@]}"
+        submit_merge "ALL_LORA" "$algo" "$ds" "${ALL_LORA_PATHS[@]}"
     done
 done
