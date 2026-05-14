@@ -1,7 +1,7 @@
 #!/bin/bash
-# scripts/JOB.sh — Submit evaluation jobs for all experiment × dataset × checkpoint combinations.
 # Usage: bash scripts/JOB.sh
 # Each combination is submitted as an independent qsub job.
+# scripts/JOB.sh — Submit evaluation jobs for all experiment × dataset × checkpoint combinations.
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -81,23 +81,24 @@ EOF
     echo "Submitted: $job_name"
 }
 
-# == CUSTOM submit JOBS ========================================================
-# submit "zero_shot" "WhiteMatterHyperintensity"
-
-# submit "ALL_LORA" "Hemorrhage" "checkpoint-200"
-# submit "ALL_LORA" "Hemorrhage" "checkpoint-300"
-# submit "ALL_LORA" "Hemorrhage" "checkpoint-360"
-
-# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-260"
-# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-280"
-# submit "ALL_LORA" "TemporalAtrophy" "checkpoint-340"
-
-# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-300"
-# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-360"
-# submit "ALL_LORA" "FrontalAtrophy" "checkpoint-440"
-
 # ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
     # submit "zero_shot" "$ds"
 # done
+
+# == Checkpoint JOBS ========================================================
+experiment_name="ALL_LORA"
+
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-420"
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-440"
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-500"
+
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-280"
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-360"
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-500"
+
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-300"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-320"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-440"
+
 

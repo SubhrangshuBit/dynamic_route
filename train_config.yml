@@ -2,7 +2,7 @@
 # =============================================================================
 seed: 42
 dataset_name: "Hemorrhage"
-experiment_name: 'ALL_LORA_HighVis'
+experiment_name: 'ALL_LORA'
 
 # =============================================================================
 # Model
@@ -28,8 +28,7 @@ lora_rank_pattern:
   '.*visual_merger\.mlp\..*': 8
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
-  # LM linear-attention projections (GatedDeltaNet layers)
-  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
+
 lora_alpha_pattern:
   # Vision encoder attention
   '.*visual\.blocks\..*\.attn\.qkv.*': 32
@@ -37,8 +36,6 @@ lora_alpha_pattern:
   '.*visual_merger\.mlp\..*': 16
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
-  # LM linear-attention projections (GatedDeltaNet layers)
-  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
 
 # Top-k layer selection for LoRA adapters
 # lora_top_k_algo: algorithm to choose which layers receive adapters.
@@ -49,10 +46,10 @@ lora_alpha_pattern:
 lora_top_k_algo: "all" # "all"
 lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"   # omit or "default" for standard PEFT init
-lora_proj_space: "column_space"       # projection space, default is column
-lora_grad_projection: false       # omit or false to skip projection hooks
-lora_grad_projection_steps: 100  # null = always project; N = project for first N steps, then standard GD
+lora_init_mode: "default"           # omit or "default" for standard PEFT init
+lora_proj_space: "column_space"     # projection space, default is column
+lora_grad_projection: false         # omit or false to skip projection hooks
+lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -65,18 +62,14 @@ lora_target_modules:
   - "visual_merger.mlp.0"
   - "visual_merger.mlp.2"
 
-  # Stage 2 — LM full-attention layers only (every 4th layer: 3,7,11,15,19,23,27,31).
+  # Stage 2 — LM full-attention layers only 
+  # Every 4th layer in Qwen3.5-4B: 3,7,11,15,19,23,27,31)
   # Qwen3.5-4B is hybrid: linear_attention layers use GatedDeltaNet (no q/k/v/o_proj);
   # only full_attention layers have self_attn. Path is model.language_model.layers.*.
   - "model.language_model.layers.*.self_attn.q_proj"
   - "model.language_model.layers.*.self_attn.k_proj"
   - "model.language_model.layers.*.self_attn.v_proj"
   - "model.language_model.layers.*.self_attn.o_proj"
-
-  # Stage 3 — LM linear-attention layers (GatedDeltaNet; all non-full-attention layers).
-  # in_proj_qkv is the fused Q/K/V projection; out_proj is the output projection.
-  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
-  - "model.language_model.layers.*.linear_attn.out_proj"
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False

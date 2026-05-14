@@ -5,16 +5,16 @@
 #$ -m bea
 #$ -l gpus=2
 #$ -l gpu_memory=48G
-#$ -N eval_experiment_B
-#$ -l h_rt=12:00:00
-#$ -o logs/experiment_B/$JOB_NAME.$JOB_ID.out
-#$ -e logs/experiment_B/$JOB_NAME.$JOB_ID.err
+#$ -N CKA_ALL_LORA
+#$ -l h_rt=2:00:00
+#$ -o logs/CKA_ALL_LORA/$JOB_NAME.$JOB_ID.out
+#$ -e logs/CKA_ALL_LORA/$JOB_NAME.$JOB_ID.err
 
 # Access the current working directory
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # Job script logs
-mkdir -p logs/experiment_B
+mkdir -p logs/CKA_ALL_LORA
 
 # Activate the environment
 module load cuda/12.8
@@ -40,20 +40,21 @@ export CUBLAS_WORKSPACE_CONFIG=:4096:8                                  # Determ
 export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route
 
-# Print GPU information  (mirrors EVAL.sh)
-FIRST_GPU=$(echo "$CUDA_VISIBLE_DEVICES" | cut -d',' -f1)
-GPU_UUID=$(nvidia-smi -i "$FIRST_GPU" --query-gpu=uuid --format=csv,noheader | head -n 1)
+# Print GPU information
 NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
-echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
-echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
+echo "Assigned index=$CUDA_VISIBLE_DEVICES"
 echo "Using $NUM_GPUS GPUs"
 
-# Evaluate merged adapters inline with accelerate + DeepSpeed.
-# Adapters are merged on-the-fly by evaluate_merged.py (no separate merge step).
-accelerate launch \
-  --num_processes $NUM_GPUS \
-  --num_machines 1 \
-  --gpu_ids "$CUDA_VISIBLE_DEVICES" \
-  --mixed_precision bf16 \
-  --deepspeed_config_file configs/ds_config_inference.json \
-  eval/evaluate_merged.py
+# Pairwise CKA across all three disease checkpoints — full NACC_ATTR_DATA dataset.
+# Produces results/cka/ALL_LORA_pairwise.png with a 3×3 heatmap per block type.
+python attr/compute_cka.py \
+    --checkpoints \
+        save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300 \
+        save_folder/checkpoints/experiment_D/TemporalAtrophy/checkpoint-800 \
+        save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300 \
+    --dataset-json dataset/naccqa/NACC_ATTR_DATA.json \
+    --n-samples -1 \
+    --epochs 1 \
+    --device cuda:0 \
+    --device2 cuda:1 \
+    --output results/cka/

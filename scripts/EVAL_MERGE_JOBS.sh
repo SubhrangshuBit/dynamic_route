@@ -1,8 +1,7 @@
 #!/bin/bash
-# scripts/EVAL_MERGE_JOBS.sh — Submit merge-evaluation jobs for all
-# experiment × merge-algorithm × dataset combinations.
-#
 # Usage: bash scripts/EVAL_MERGE_JOBS.sh
+# experiment × merge-algorithm × dataset combinations.
+# scripts/EVAL_MERGE_JOBS.sh — Submit merge-evaluation jobs for all
 #
 # Each job merges the per-experiment LoRA adapters inline (via evaluate_merged.py)
 # using the specified combination algorithm, then evaluates on one test dataset.
@@ -15,24 +14,6 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # ── Per-experiment adapter paths ──────────────────────────────────────────────
 # Edit checkpoint numbers to match your saved checkpoints.
-# EXP_A_LORA_PATHS=(
-#     "save_folder/checkpoints/experiment_A/Hemorrhage/checkpoint-300"
-#     "save_folder/checkpoints/experiment_A/TemporalAtrophy/checkpoint-400"
-#     "save_folder/checkpoints/experiment_A/FrontalAtrophy/checkpoint-300"
-# )
-
-# EXP_B_LORA_PATHS=(
-#     "save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-300"
-#     "save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-200"
-#     "save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-200"
-# )
-
-# EXP_D_LORA_PATHS=(
-#     "save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300"
-#     "save_folder/checkpoints/experiment_D/TemporalAtrophy/checkpoint-800"
-#     "save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300"
-# )
-
 ALL_LORA_PATHS=(
     "save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300"
     "save_folder/checkpoints/ALL_LORA/TemporalAtrophy/checkpoint-260"

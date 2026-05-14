@@ -72,4 +72,4 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "ALL_LORA_HighVis" "Hemorrhage"
+submit "ALL_LORA_HighVis" "FrontalAtrophy"
