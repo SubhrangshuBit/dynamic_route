@@ -43,7 +43,7 @@ module load openmpi
 module load uv
 source dymerge/bin/activate
 
-export NLTK_DATA=/projectnb/vkolagrp/$\USER/.cache/nltk_data # NLTK data
+export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data # NLTK data
 export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface # Hugging Face home
 export TRANSFORMERS_CACHE=\$HF_HOME/transformers # Transformers cache
 export HF_DATASETS_CACHE=\$HF_HOME/datasets # Hugging Face datasets cache

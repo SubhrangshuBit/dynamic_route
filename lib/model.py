@@ -156,7 +156,7 @@ def _select_top_k_modules(
             df = pd.DataFrame(rows)
             normal = df[df.disease == "Normal"].set_index("layer")["value"]
             normal_values = df["layer"].map(normal)
-            df["grad_ratio"] = df["value"] / (normal_values + df["layer"].map(normal))
+            df["grad_ratio"] = df["value"] / (df["value"] + normal_values)
             # NOTE: Returns the set of top-k max and min gradient ratio
             return set(
                 df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist()
@@ -233,12 +233,6 @@ def _get_lora_base_param(module):
     """Return the nn.Parameter for the frozen base weight (needed to pass to GatheredParameters)."""
     base = getattr(module, "base_layer", module)
     return getattr(base, "weight", None)
-
-
-def _get_lora_base_weight(module) -> torch.Tensor | None:
-    """Return W_0.data — must be called inside a _zero3_gather context under ZeRO-3."""
-    p = _get_lora_base_param(module)
-    return p.data if p is not None else None
 
 
 def _zero3_gather(params: list, modifier_rank=None):
@@ -500,7 +494,6 @@ def load_model(config: dict):
     processor = AutoProcessor.from_pretrained(model_id, token=hf_read_token)
 
     if config.get("use_lora", False):
-        import deepspeed
         from peft import LoraConfig, get_peft_model
 
         raw_targets = config.get("lora_target_modules", ["q_proj", "v_proj", "k_proj", "o_proj"])
@@ -532,7 +525,7 @@ def load_model(config: dict):
             peft_kwargs["alpha_pattern"] = config["lora_alpha_pattern"]
 
         peft_config = LoraConfig(**peft_kwargs)
-        with deepspeed.zero.GatheredParameters(list(model.parameters()), modifier_rank=0):
+        with _zero3_gather(list(model.parameters()), modifier_rank=0):
             model = get_peft_model(model, peft_config)
         model.print_trainable_parameters()
 

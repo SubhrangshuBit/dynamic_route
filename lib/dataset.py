@@ -384,7 +384,7 @@ class RadiologyDataset(Dataset):
             self.data.append(record)
 
             # Collect labels without triggering expensive NIfTI loading.
-            self.path_labels.append("Normal" if record["NORMAL"] == "Normal" else "Abnormal")
+            self.path_labels.append("Normal" if record.get("NORMAL") == "Normal" else "Abnormal")
 
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
         if skipped:
