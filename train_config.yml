@@ -47,7 +47,8 @@ lora_top_k_algo: "all" # "all"
 lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
 lora_init_mode: "default"           # omit or "default" for standard PEFT init
-lora_proj_space: "column_space"     # projection space, default is column
+lora_proj_space: "column_space"     # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_proj_sv_pct: 0.9               # fraction of singular value energy explained by top-k vectors (null = all)
 lora_grad_projection: false         # omit or false to skip projection hooks
 lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
 

@@ -164,7 +164,6 @@ def _select_top_k_modules(
 
         vis_top = _top_k_indices(data["visual_gradients"], top_k)
         lang_top = _top_k_indices(data["lang_gradients"], top_k)
-        # breakpoint()
         selected = []
         for mod in modules:
             m = re.search(r"visual\.blocks\.(\d+)\.", mod)
@@ -243,15 +242,7 @@ def _get_lora_base_weight(module) -> torch.Tensor | None:
 
 
 def _zero3_gather(params: list, modifier_rank=None):
-    """
-    Context manager that gathers ZeRO-3 sharded parameters for the duration of the block.
-
-    modifier_rank=None  → read-only gather (no parameter is modified).
-    modifier_rank=0     → rank 0's writes are broadcast to all ranks on exit
-                          (use when initialising / overwriting parameter data).
-
-    Falls back to a no-op context when DeepSpeed is not installed.
-    """
+    """Gather ZeRO-3 sharded params. modifier_rank=0 broadcasts writes; None is read-only. No-op without DeepSpeed."""
     try:
         import deepspeed
 
@@ -264,21 +255,10 @@ def init_lora_weights(model, mode: str = "default") -> None:
     """
     Re-initialise all LoRA A/B matrices for every active adapter.
 
-    mode="default"      : standard PEFT init — A ~ N(0,σ²), B = 0.
-    mode="column_space" : A ← last-r right singular vectors of W_0 (smallest
-                          singular values), B = 0.  Places A in the low-variance
-                          subspace of W_0 to minimise inter-task merging conflict.
-    mode="null_space"   : A ← r vectors from the null space of W_0, B = 0.
-                          For rank-deficient or wide matrices the null space is
-                          computed exactly (SVD near-zero singular vectors, plus
-                          the orthogonal complement of the row space via complete
-                          QR for wide matrices with d_in ≤ 8192).  When the true
-                          null space has fewer than r vectors, the deficit is
-                          filled with the smallest-σ right singular vectors
-                          (i.e. the vectors closest to the null space).  This
-                          initialises the LoRA adapter in a direction that W_0
-                          maps to zero, so the fine-tuning update begins
-                          orthogonal to the pre-trained representation.
+    default:      standard PEFT init — A ~ N(0,σ²), B = 0.
+    column_space: A ← last-r right singular vectors of W_0 (smallest singular values), B = 0.
+    null_space:   A ← r vectors from the null space of W_0 (SVD near-zero singular vectors,
+                  supplemented by the orthogonal complement via QR for wide matrices), B = 0.
     """
     try:
         from peft.tuners.lora.layer import LoraLayer
@@ -300,14 +280,11 @@ def init_lora_weights(model, mode: str = "default") -> None:
             r = A_param.shape[0]
 
             if mode == "default":
-                # Gather A and B so ZeRO-3 ranks all see the written values.
                 with _zero3_gather([A_param, B_param], modifier_rank=0):
                     torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
                     torch.nn.init.zeros_(B_param)
                 continue
 
-            # mode == "column_space" — gather W0 alongside A/B so the SVD sees
-            # the full matrix on every rank, not just the local ZeRO-3 shard.
             if mode == "column_space":
                 if w_param is None:
                     print(f"[LoRA init] WARNING: no base weight found for '{name}'; skipping column_space init")
@@ -326,16 +303,12 @@ def init_lora_weights(model, mode: str = "default") -> None:
                         torch.nn.init.zeros_(B_param)
                         continue
 
-                    # Last r right singular vectors (smallest singular values)
-                    A_init = Vh[-r:, :].to(A_param.dtype)  # r × d_in
+                    A_init = Vh[-r:, :].to(A_param.dtype)  # last-r right singular vectors (smallest σ)
                     with torch.no_grad():
                         A_param.copy_(A_init)
                         torch.nn.init.zeros_(B_param)
                 continue
 
-            # mode == "null_space" — initialise A with vectors that W_0 maps to
-            # (near-)zero, so the adapter update starts orthogonal to the frozen
-            # pre-trained representation.
             if mode == "null_space":
                 if w_param is None:
                     print(f"[LoRA init] WARNING: no base weight found for '{name}'; skipping null_space init")
@@ -355,18 +328,14 @@ def init_lora_weights(model, mode: str = "default") -> None:
                         torch.nn.init.zeros_(B_param)
                         continue
 
-                    k = S.shape[0]  # min(d_out, d_in)
-                    # eps = torch.finfo(torch.float32).eps
+                    k = S.shape[0]
                     eps = 1e-3
                     tol = (S[0] * max(d_out, d_in) * eps) if S[0] > 0 else eps
 
-                    # Right singular vectors whose singular value is ~0 lie in the null space.
                     null_mask = S < tol
-                    null_vecs = Vh[null_mask]  # shape: (n_near_zero, d_in)
+                    null_vecs = Vh[null_mask]  # near-zero singular vectors
 
-                    # For wide matrices (d_in > d_out) the null space has dimension
-                    # d_in - d_out, spanned by vectors orthogonal to the entire row
-                    # space of W_0.  Recover via complete QR of Vh.T when feasible.
+                    # For wide matrices (d_in > d_out) recover the additional null space via complete QR.
                     _QR_SIZE_LIMIT = 8192
                     if d_in > k:
                         if d_in <= _QR_SIZE_LIMIT:
@@ -387,8 +356,6 @@ def init_lora_weights(model, mode: str = "default") -> None:
                     if n_null >= r:
                         A_init = null_vecs[:r]
                     else:
-                        # Fill the deficit with the smallest-σ non-null vectors —
-                        # these are closest to the null space among the remaining directions.
                         non_null_vh = Vh[~null_mask]  # descending σ order
                         small_vecs = non_null_vh.flip(0)  # ascending σ order
                         n_needed = r - n_null
@@ -411,25 +378,24 @@ def init_lora_weights(model, mode: str = "default") -> None:
     print(f"[LoRA init] Completed weight initialisation (mode={mode})")
 
 
-def register_gradient_projection_hooks(model, mode: str = "column_space") -> list:
+def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct: float | None = None) -> list:
     """
-    Register backward hooks on every lora_A and lora_B parameter so that
-    gradients are projected onto the row/column space of the frozen base weight
-    W_0 at every backward pass.
+    Register backward hooks projecting lora_A/B gradients via SVD of W_0.
 
-    lora_A grad → projected onto row space of W_0  (Q from QR of W_0.T)
-    lora_B grad → projected onto column space of W_0 (Q from QR of W_0)
+    sv_pct controls how much of the singular value energy to include:
+      column_space: use the minimum top-k singular vectors that explain sv_pct of total energy.
+      null_space:   use the remaining singular vectors (those not in the top-k).
+    sv_pct=None uses all singular vectors.
 
-    The Q matrices are computed once here and stored as module buffers so they
-    are not recomputed at every step.
-
-    Returns the list of hook handles (keep alive for the duration of training;
-    call handle.remove() to deregister).
+    Returns hook handles; keep alive for the duration of training.
     """
     try:
         from peft.tuners.lora.layer import LoraLayer
     except ImportError as exc:
         raise ImportError("peft is required for register_gradient_projection_hooks") from exc
+
+    if mode not in ("column_space", "null_space"):
+        raise ValueError(f"Unknown projection mode '{mode}'")
 
     handles = []
 
@@ -439,74 +405,61 @@ def register_gradient_projection_hooks(model, mode: str = "column_space") -> lis
 
         w_param = _get_lora_base_param(module)
         if w_param is None:
-            print(f"[LoRA proj] WARNING: no base weight for '{name}'; skipping projection hooks")
+            print(f"[LoRA proj] WARNING: no base weight for '{name}'; skipping")
             continue
 
-        # Read-only gather: we only need the full W_0 to compute Q; we never
-        # write back to it.  Under ZeRO-3 without this, w_param.data is a
-        # zero-filled local shard and the QR would be computed from garbage.
         try:
             with _zero3_gather([w_param], modifier_rank=None):
                 W0_f = w_param.data.float()
-                Q_col, R_col = torch.linalg.qr(W0_f)  # d_out × min(d_out, d_in)
-                Q_row, R_row = torch.linalg.qr(W0_f.T)  # d_in  × min(d_out, d_in)
+                U, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)  # U: d_out×k, Vh: k×d_in
         except Exception as exc:
-            print(f"[LoRA proj] WARNING: QR failed for '{name}' ({exc}); skipping")
+            print(f"[LoRA proj] WARNING: SVD failed for '{name}' ({exc}); skipping")
             continue
 
-        # Store as buffers keyed by a safe attr name so the closures can look up
-        # the current tensor through the module — this way if the module is moved
-        # with .to(device) after registration the hooks see the moved tensors.
-        buf_col = f"_proj_Q_col_{name.replace('.', '_')}"
-        buf_row = f"_proj_Q_row_{name.replace('.', '_')}"
-        module.register_buffer(buf_col, Q_col, persistent=False)
-        module.register_buffer(buf_row, Q_row, persistent=False)
+        # Find k: minimum number of top singular vectors explaining sv_pct of total energy.
+        if sv_pct is None:
+            k = S.shape[0]
+        else:
+            energy = (S**2).cumsum(0) / (S**2).sum()
+            k = int((energy < sv_pct).sum().item()) + 1
+            k = min(k, S.shape[0])
 
-        if mode not in ("column_space", "null_space"):
-            raise ValueError("Unknown lora projection space")
+        if mode == "column_space":
+            U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
+            Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
+        else:  # null_space: vectors not captured by the top-k (low energy directions)
+            U_k = U[:, k:]
+            Vh_k = Vh[k:, :]
+
+        buf_u = f"_proj_U_{name.replace('.', '_')}"
+        buf_vh = f"_proj_Vh_{name.replace('.', '_')}"
+        module.register_buffer(buf_u, U_k, persistent=False)
+        module.register_buffer(buf_vh, Vh_k, persistent=False)
 
         for adapter_name in list(module.lora_A.keys()):
             A_param = module.lora_A[adapter_name].weight  # r × d_in
             B_param = module.lora_B[adapter_name].weight  # d_out × r
 
-            if mode == "column_space":
+            def _make_A_hook(mod, bname):
+                def _hook(grad):
+                    Vh_k = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                    return grad @ Vh_k.T @ Vh_k
 
-                def _make_A_hook(mod, bname):
-                    def _hook(grad):
-                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                        return grad @ Q @ Q.T
+                return _hook
 
-                    return _hook
+            def _make_B_hook(mod, bname):
+                def _hook(grad):
+                    U_k = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
+                    return U_k @ U_k.T @ grad
 
-                def _make_B_hook(mod, bname):
-                    def _hook(grad):
-                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                        return Q @ Q.T @ grad
-
-                    return _hook
-
-            else:  # null_space: project onto the orthogonal complement of row/column space
-
-                def _make_A_hook(mod, bname):
-                    def _hook(grad):
-                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                        return grad - grad @ Q @ Q.T
-
-                    return _hook
-
-                def _make_B_hook(mod, bname):
-                    def _hook(grad):
-                        Q = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                        return grad - Q @ Q.T @ grad
-
-                    return _hook
+                return _hook
 
             if A_param.requires_grad:
-                handles.append(A_param.register_hook(_make_A_hook(module, buf_row)))
+                handles.append(A_param.register_hook(_make_A_hook(module, buf_vh)))
             if B_param.requires_grad:
-                handles.append(B_param.register_hook(_make_B_hook(module, buf_col)))
+                handles.append(B_param.register_hook(_make_B_hook(module, buf_u)))
 
-    print(f"[LoRA proj] Registered {len(handles)} gradient projection hooks")
+    print(f"[LoRA proj] Registered {len(handles)} gradient projection hooks (mode={mode}, sv_pct={sv_pct})")
     return handles
 
 
@@ -587,9 +540,11 @@ def load_model(config: dict):
         init_lora_weights(model, mode=lora_init_mode)
 
         if config.get("lora_grad_projection", False):
-            # Attach handles to the model so they stay alive for the full training run.
             lora_proj_space = config.get("lora_proj_space", "column_space")
-            model._lora_proj_hooks = register_gradient_projection_hooks(model, mode=lora_proj_space)
+            lora_proj_sv_pct = config.get("lora_proj_sv_pct", None)
+            model._lora_proj_hooks = register_gradient_projection_hooks(
+                model, mode=lora_proj_space, sv_pct=lora_proj_sv_pct
+            )
 
     if config.get("train_vision_encoder", False):
         unfreeze_vision(model)
