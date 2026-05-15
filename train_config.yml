@@ -15,27 +15,31 @@ model_id: "Qwen/Qwen3.5-4B"
 use_lora: True
 
 # Default rank/alpha (used for vision encoder blocks)
-# lora_r: 8
-# lora_alpha: 16
+lora_r: 8
+lora_alpha: 16
 lora_dropout: 0.10   # Increased from 0.05 to reduce majority-class overfitting
 
 # Per-module rank/alpha overrides (keys are regex patterns)
 # Patterns are matched in order; the first match wins.
 lora_rank_pattern:
   # Vision encoder attention (qkv fused)
-  '.*visual\.blocks\..*\.attn\.qkv.*': 16
+  '.*visual\.blocks\..*\.attn\.qkv.*': 8
   # Vision-language merger MLP
   '.*visual_merger\.mlp\..*': 8
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
+  # LM linear-attention projections (GatedDeltaNet layers)
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 
 lora_alpha_pattern:
   # Vision encoder attention
-  '.*visual\.blocks\..*\.attn\.qkv.*': 32
+  '.*visual\.blocks\..*\.attn\.qkv.*': 16
   # Vision-language merger MLP
   '.*visual_merger\.mlp\..*': 16
   # LM self-attention projections (full_attention layers only; nested under model.language_model)
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
+  # LM linear-attention projections (GatedDeltaNet layers)
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
 
 # Top-k layer selection for LoRA adapters
 # lora_top_k_algo: algorithm to choose which layers receive adapters.
@@ -46,10 +50,10 @@ lora_alpha_pattern:
 lora_top_k_algo: "all" # "all"
 lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"           # omit or "default" for standard PEFT init
-lora_proj_space: "column_space"     # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_proj_sv_pct: 0.9               # fraction of singular value energy explained by top-k vectors (null = all)
-lora_grad_projection: false         # omit or false to skip projection hooks
+lora_init_mode: "default"            # omit or "default" for standard PEFT init
+lora_proj_space: "column_space"      # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_proj_sv_pct: 0.9                # fraction of singular value energy explained by top-k vectors (null = all)
+lora_grad_projection: true           # omit or false to skip projection hooks
 lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
@@ -71,6 +75,11 @@ lora_target_modules:
   - "model.language_model.layers.*.self_attn.k_proj"
   - "model.language_model.layers.*.self_attn.v_proj"
   - "model.language_model.layers.*.self_attn.o_proj"
+
+  # Stage 3 — LM linear-attention layers (GatedDeltaNet; all non-full-attention layers).
+  # in_proj_qkv is the fused Q/K/V projection; out_proj is the output projection.
+  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
+  - "model.language_model.layers.*.linear_attn.out_proj"  
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
@@ -143,7 +152,7 @@ save_total_limit: 3
 save_only_model: False
 logging_steps: 1
 log_save_platform: "wandb"
-wandb_project: "dynamic_route"
+wandb_project: "GRAM"
 wandb_run_name: "${dataset_name}_${experiment_name}"
 
 # Resume from checkpoint (uncomment to use)
