@@ -5,12 +5,16 @@ Hooks lora_B.default modules (not merged weights) so CKA measures only the
 task-specific delta  x·A^T·B^T,  isolating what each disease checkpoint learned.
 
 Usage — pairwise N×N heatmap (recommended):
+    Each checkpoint's parent directory name is used as the disease label and
+    matched to dataset/naccqa/<disease>/NACC_DATA_test.json.  Each pair (i, j)
+    is evaluated on the combined test splits of disease_i and disease_j.
+
     python attr/compute_cka.py \\
         --checkpoints \\
             save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300 \\
             save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300 \\
             save_folder/checkpoints/ALL_LORA/TemporalAtrophy/checkpoint-260 \\
-        --dataset-json dataset/naccqa/NACC_ATTR_DATA.json \\
+        --dataset-root dataset/naccqa \\
         --n-samples -1 --epochs 1 --device cuda:0 --device2 cuda:1 --output results/cka/
 
 Usage — single pair:
@@ -125,12 +129,14 @@ def build_dataloader(
     max_len=8192,
     video_folder="/tmp",
 ):
-    """Build a batch_size=1 DataLoader from NACC-style JSON.
+    """Build a batch_size=1 DataLoader from one or more NACC-style JSON files.
 
+    json_path may be a single path string or a list of paths (merged dataset).
     n_samples=-1 uses all records.  With disease set, balances disease cases
     against Normal records (up to n_samples//2 each, or all if unlimited).
     """
-    print(f"[CKA] Loading dataset: {json_path}  (disease={disease or 'all'}, n={n_samples})")
+    label = json_path if isinstance(json_path, str) else " + ".join(json_path)
+    print(f"[CKA] Loading dataset: {label}  (disease={disease or 'all'}, n={n_samples})")
     dataset = RadiologyDataset(json_path)
     unlimited = n_samples <= 0
     n_each = (n_samples // 2) if (disease and not unlimited) else None
@@ -494,7 +500,18 @@ def _parse_args():
     p.add_argument("--first", default=None, help="First LoRA checkpoint (single-pair mode).")
     p.add_argument("--second", default=None, help="Second LoRA checkpoint; omit to compare against base.")
     p.add_argument("--base-model", default=None, help="Base model ID; inferred from adapter_config.json if omitted.")
-    p.add_argument("--dataset-json", default="dataset/naccqa/NACC_ATTR_DATA.json")
+    p.add_argument("--dataset-json", default=None, help="Single JSON path for single-pair mode.")
+    p.add_argument(
+        "--dataset-root",
+        default="dataset/naccqa",
+        help="Root directory containing per-disease subfolders with NACC_DATA_test.json "
+             "(used in pairwise mode; each pair loads <root>/<disease>/NACC_DATA_test.json).",
+    )
+    p.add_argument(
+        "--test-filename",
+        default="NACC_DATA_test.json",
+        help="Test split filename inside each disease subfolder (default: NACC_DATA_test.json).",
+    )
     p.add_argument(
         "--disease",
         default=None,
@@ -537,18 +554,15 @@ def main():
     del anchor_model
     torch.cuda.empty_cache()
 
-    # Dataloader is built once and reused across all checkpoint pairs.
-    dataloader = build_dataloader(
-        json_path=args.dataset_json,
-        processor=processor,
-        n_samples=args.n_samples,
-        disease=args.disease,
-        num_slice=args.num_slice,
-        img_size=args.img_size,
-        temporal_merge_size=args.temporal_merge_size,
-        max_len=args.max_len,
-        video_folder=args.video_folder,
-    )
+    def _disease_test_json(disease_label):
+        """Resolve the test JSON path for a disease label."""
+        path = os.path.join(args.dataset_root, disease_label, args.test_filename)
+        if not os.path.exists(path):
+            raise FileNotFoundError(
+                f"Test split not found for '{disease_label}': {path}\n"
+                f"Check --dataset-root and --test-filename."
+            )
+        return path
 
     # ── Pairwise mode (--checkpoints) ────────────────────────────────────────
     if args.checkpoints:
@@ -565,6 +579,19 @@ def main():
         for i in range(n):
             for j in range(i + 1, n):
                 print(f"\n[CKA] Pair {labels[i]}  vs  {labels[j]}  ({len(layers)} lora_B layers)")
+                # Build a per-pair dataloader from the two diseases' test splits.
+                json_paths = [_disease_test_json(labels[i]), _disease_test_json(labels[j])]
+                dataloader = build_dataloader(
+                    json_path=json_paths,
+                    processor=processor,
+                    n_samples=args.n_samples,
+                    disease=None,
+                    num_slice=args.num_slice,
+                    img_size=args.img_size,
+                    temporal_merge_size=args.temporal_merge_size,
+                    max_len=args.max_len,
+                    video_folder=args.video_folder,
+                )
                 mi, _, _ = load_merged_model(ckpt_paths[i], base_model_id, hf_token, args.device)
                 mj, _, _ = load_merged_model(ckpt_paths[j], base_model_id, hf_token, device2)
                 cka_mat = compute_cka(mi, mj, layers, dataloader, args.device, args.epochs, device2)
@@ -583,6 +610,22 @@ def main():
 
     # ── Single-pair mode (--first / --second) ────────────────────────────────
     else:
+        if not args.dataset_json:
+            raise ValueError(
+                "Single-pair mode requires --dataset-json.  "
+                "Pass a JSON path or use --checkpoints for pairwise mode."
+            )
+        dataloader = build_dataloader(
+            json_path=args.dataset_json,
+            processor=processor,
+            n_samples=args.n_samples,
+            disease=args.disease,
+            num_slice=args.num_slice,
+            img_size=args.img_size,
+            temporal_merge_size=args.temporal_merge_size,
+            max_len=args.max_len,
+            video_folder=args.video_folder,
+        )
         first_path = os.path.abspath(args.first)
         model1, _, _ = load_merged_model(first_path, base_model_id, hf_token, args.device)
         first_name = os.path.relpath(first_path, "save_folder/checkpoints").replace(os.sep, "_")
