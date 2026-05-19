@@ -16,8 +16,7 @@ import torch.nn.functional as F
 from cv2 import remap
 import numpy as np
 import torch
-from sklearn.model_selection import StratifiedKFold
-from torch.utils.data import Dataset, Subset, WeightedRandomSampler
+from torch.utils.data import Dataset, WeightedRandomSampler
 from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
 from transformers.integrations import WandbCallback
 
@@ -424,7 +423,17 @@ def trainer_loader(
     if labels is None:
         labels = getattr(dataset, "path_labels", None)
     answer_options = tuple(config.get("answer_options", ["Normal", "Abnormal"]))
-    _, sample_weights = build_class_weights(labels, answer_options=answer_options)
+
+    # When use_multitask is set, compute inverse-frequency weights independently
+    # per task so tasks with different Normal/Abnormal ratios don't crowd out each
+    # other in the sampler.  Falls back to global weighting for single-task runs.
+    if config.get("use_multitask", False) and getattr(dataset, "task_path_labels", None):
+        sample_weights = []
+        for task_labels in dataset.task_path_labels:
+            _, task_w = build_class_weights(task_labels, answer_options=answer_options)
+            sample_weights.extend(task_w)
+    else:
+        _, sample_weights = build_class_weights(labels, answer_options=answer_options)
     sampler = build_weighted_sampler(sample_weights) if labels else None
 
     class QATrainer(Trainer):
@@ -716,55 +725,3 @@ def trainer_loader(
         pad_token_id=pad_token_id,
         focal_gamma=focal_gamma,
     )
-
-
-# =============================================================================
-# K-Fold cross validation
-# =============================================================================
-
-
-def kfold_trainer_loader(config, processor, dataset, labels, task, num_training_epoch, n_splits: int = 5):
-    """
-    Run k-fold cross validation, training a fresh model per fold.
-
-    Patient-level stratification preserves class distribution and prevents
-    data leakage. Checkpoints are written to <save_dir>/fold_<k>/.
-
-    Returns:
-        fold_metrics (list[dict]): Per-fold {"fold", "eval_loss"} records.
-    """
-    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-    label_array = np.array(labels)
-    fold_metrics = []
-
-    for fold, (train_idx, val_idx) in enumerate(skf.split(np.zeros(len(labels)), label_array)):
-        fold_num = fold + 1
-        print(f"\n{'#' * 80}\n  K-FOLD: fold {fold_num}/{n_splits}")
-        print(f"  train={len(train_idx)} samples  val={len(val_idx)} samples\n{'#' * 80}")
-
-        model, _ = load_model(config)
-        trainer = trainer_loader(
-            config=config,
-            model=model,
-            processor=processor,
-            dataset=Subset(dataset, train_idx.tolist()),
-            labels=label_array[train_idx].tolist(),
-            task=task,
-            num_training_epoch=num_training_epoch,
-            eval_dataset=Subset(dataset, val_idx.tolist()),
-            fold_tag=f"fold_{fold_num}",
-        )
-        trainer.train()
-        metrics = trainer.evaluate()
-        eval_loss = metrics.get("eval_loss", float("nan"))
-        fold_metrics.append({"fold": fold_num, "eval_loss": eval_loss})
-        print(f"  Fold {fold_num} eval_loss = {eval_loss:.4f}")
-
-        del model, trainer
-        _maybe_gc_and_empty_cuda()
-
-    losses = [m["eval_loss"] for m in fold_metrics]
-    print(f"\n{'=' * 80}\nK-Fold complete ({n_splits} folds)")
-    print(f"  Per-fold eval_loss: {[f'{l:.4f}' for l in losses]}")
-    print(f"  Mean: {np.mean(losses):.4f}  Std: {np.std(losses):.4f}\n{'=' * 80}")
-    return fold_metrics

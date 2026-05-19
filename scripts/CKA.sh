@@ -45,14 +45,15 @@ NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "Assigned index=$CUDA_VISIBLE_DEVICES"
 echo "Using $NUM_GPUS GPUs"
 
-# Pairwise CKA across all three disease checkpoints — full NACC_ATTR_DATA dataset.
-# Produces results/cka/ALL_LORA_pairwise.png with a 3×3 heatmap per block type.
+# Pairwise CKA across all disease checkpoints.
+# Each pair (i,j) is evaluated on the combined NACC_DATA_test.json of disease_i and disease_j.
+# Produces results/cka/ALL_LORA_pairwise.png with an N×N heatmap per block type.
 python attr/compute_cka.py \
     --checkpoints \
-        save_folder/checkpoints/experiment_D/Hemorrhage/checkpoint-300 \
-        save_folder/checkpoints/experiment_D/TemporalAtrophy/checkpoint-800 \
-        save_folder/checkpoints/experiment_D/FrontalAtrophy/checkpoint-300 \
-    --dataset-json dataset/naccqa/NACC_ATTR_DATA.json \
+        save_folder/checkpoints/PGD_N/Hemorrhage/checkpoint-520 \
+        save_folder/checkpoints/PGD_N/TemporalAtrophy/checkpoint-500 \
+        save_folder/checkpoints/PGD_N/FrontalAtrophy/checkpoint-320 \
+    --dataset-root dataset/naccqa \
     --n-samples -1 \
     --epochs 1 \
     --device cuda:0 \

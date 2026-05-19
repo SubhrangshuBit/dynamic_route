@@ -22,7 +22,10 @@ submit() {
 
     local lora_args="--use_lora False"
     if [ -n "$ckpt" ]; then
-        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${ckpt}"
+        # Task specific
+        # lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${ckpt}"
+        # Multi-task
+        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/multitask/${ckpt}"
     fi
 
     qsub \
@@ -87,18 +90,18 @@ EOF
 # done
 
 # == Checkpoint JOBS ========================================================
-experiment_name="ALL_LORA"
+experiment_name="MULTI_TASK"
 
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-420"
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-440"
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-500"
+submit "${experiment_name}" "Hemorrhage" "checkpoint-440"
+submit "${experiment_name}" "Hemorrhage" "checkpoint-460"
+submit "${experiment_name}" "Hemorrhage" "checkpoint-500"
 
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-280"
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-360"
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-500"
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-440"
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-460"
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-500"
 
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-300"
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-320"
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-440"
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-440"
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-460"
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-500"
 
 

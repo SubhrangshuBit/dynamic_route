@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # coding=utf-8
 
-import gc
 import os
 import sys
 import logging
@@ -11,59 +10,49 @@ import torch
 from datetime import datetime
 
 from lib.model import load_model
-from lib.trainer import trainer_loader, kfold_trainer_loader
+from lib.trainer import trainer_loader
 from utils.io import CustomStream, load_config, load_dataset, seed_everything
 
 
 def main(config):
     """Run the training pipeline."""
     dataset_name = config.get("dataset_name")
-    train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
-    val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
     num_training_epoch = config.get("num_training_epoch")
     task = config.get("task")
 
     print("Starting training...")
     model, processor = load_model(config)
 
-    dataset = load_dataset(train_dataset_path, config, processor)
-    eval_dataset = load_dataset(val_dataset_path, config, processor)
+    use_multitask = config.get("use_multitask", False)
 
-    use_kfold = config.get("use_kfold", False)
+    if use_multitask:
+        from lib.multitask import load_multitask_dataset
 
-    if use_kfold:
-        n_splits = config.get("n_splits", 5)
-        print(f"Starting {n_splits}-fold cross validation...")
-        del model
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-
-        kfold_trainer_loader(
-            config=config,
-            processor=processor,
-            dataset=dataset,
-            labels=getattr(dataset, "path_labels", None),
-            task=task,
-            num_training_epoch=num_training_epoch,
-            n_splits=n_splits,
-        )
+        base_dir = config.get("multitask_base_dir", "dataset/naccqa")
+        print(f"Multi-task training: loading all tasks from {base_dir}")
+        dataset = load_multitask_dataset(base_dir, "train", config, processor)
+        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor)
     else:
-        trainer = trainer_loader(
-            config,
-            model=model,
-            processor=processor,
-            dataset=dataset,
-            labels=getattr(dataset, "path_labels", None),
-            task=task,
-            eval_dataset=eval_dataset,
-            num_training_epoch=num_training_epoch,
-        )
+        train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
+        val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
+        dataset = load_dataset(train_dataset_path, config, processor)
+        eval_dataset = load_dataset(val_dataset_path, config, processor)
 
-        if config.get("resume_from_checkpoint", False):
-            trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
-        else:
-            trainer.train()
+    trainer = trainer_loader(
+        config,
+        model=model,
+        processor=processor,
+        dataset=dataset,
+        labels=getattr(dataset, "path_labels", None),
+        task=task,
+        eval_dataset=eval_dataset,
+        num_training_epoch=num_training_epoch,
+    )
+
+    if config.get("resume_from_checkpoint", False):
+        trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
+    else:
+        trainer.train()
 
 
 if __name__ == "__main__":

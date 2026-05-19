@@ -82,10 +82,17 @@ def create_task_vector(
     print(f"[task_vectors] Loading finetuned weights: {finetuned_path}")
     ft_sd = _load_hf_state_dict(finetuned_path)
 
+    # Non-floating-point buffers (position IDs, token-type IDs, causal masks)
+    # must be skipped — converting int64/uint8 to float32 produces garbage deltas.
+    # Matches the original TaLoS task_vectors.py dtype guards.
+    _skip_dtypes = {torch.int64, torch.uint8, torch.int32, torch.int16, torch.bool}
+
     task_vector: dict[str, torch.Tensor] = {}
     n_nonzero = 0
     for key in pre_sd:
         if key not in ft_sd:
+            continue
+        if pre_sd[key].dtype in _skip_dtypes:
             continue
         delta = ft_sd[key].float() - pre_sd[key].float()
         task_vector[key] = delta

@@ -14,10 +14,10 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # ── Per-experiment adapter paths ──────────────────────────────────────────────
 # Edit checkpoint numbers to match your saved checkpoints.
-ALL_LORA_PATHS=(
-    "save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300"
-    "save_folder/checkpoints/ALL_LORA/TemporalAtrophy/checkpoint-260"
-    "save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300"
+TOP5_LAYERS_PG_PATHS=(
+    "save_folder/checkpoints/top5_layers_pg/Hemorrhage/checkpoint-340"
+    "save_folder/checkpoints/top5_layers_pg/TemporalAtrophy/checkpoint-520"
+    "save_folder/checkpoints/top5_layers_pg/FrontalAtrophy/checkpoint-460"
 )
 
 # ── Submission helper ─────────────────────────────────────────────────────────
@@ -102,6 +102,6 @@ ALGORITHMS=(linear ties)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "ALL_LORA" "$algo" "$ds" "${ALL_LORA_PATHS[@]}"
+        submit_merge "top5_layers_pg" "$algo" "$ds" "${TOP5_LAYERS_PG_PATHS[@]}"
     done
 done

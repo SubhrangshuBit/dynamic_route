@@ -1,9 +1,9 @@
 # coding=utf-8
 """Vision-language model loading with optional LoRA and vision component unfreezing."""
 
-import contextlib
 import random
 import warnings
+import contextlib
 
 import torch
 from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -65,7 +65,7 @@ def _expand_lora_targets(model, patterns: list) -> list:
             resolved.append(pattern)
             continue
 
-        # '*' → match any single non-dot segment; anchor to name boundary
+        # '*' -> match any single non-dot segment; anchor to name boundary
         regex_body = re.escape(pattern).replace(r"\*", "[^.]+")
         regex = re.compile(r"(?:(?<=\.)|^)" + regex_body + r"$")
 
@@ -137,7 +137,7 @@ def _select_top_k_modules(
         # Preserve the original relative ordering for determinism in printing.
         order = {m: i for i, m in enumerate(modules)}
         selected = sorted(selected, key=lambda m: order[m])
-        print(f"[LoRA] top_k={top_k}, algo=random → selected {len(selected)} modules")
+        print(f"[LoRA] top_k={top_k}, algo=random -> selected {len(selected)} modules")
         return selected
 
     if algo == "top-grads":
@@ -158,7 +158,9 @@ def _select_top_k_modules(
             normal_values = df["layer"].map(normal)
             df["grad_ratio"] = df["value"] / (df["value"] + normal_values)
             # NOTE: Returns the set of top-k max gradient ratio
-            return set(df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist())
+            return set(
+                df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist()
+            ) | set(df[df.disease == disease].sort_values("grad_ratio", ascending=False).tail(k)["layer"].tolist())
 
         vis_top = _top_k_indices(data["visual_gradients"], top_k)
         lang_top = _top_k_indices(data["lang_gradients"], top_k)
