@@ -6,7 +6,7 @@ task-specific delta  x·A^T·B^T,  isolating what each disease checkpoint learne
 
 Usage — pairwise N×N heatmap (recommended):
     Each checkpoint's parent directory name is used as the disease label and
-    matched to dataset/naccqa/<disease>/NACC_DATA_test.json.  Each pair (i, j)
+    matched to dataset/naccqa/<disease>/NACC_DATA_val.json.  Each pair (i, j)
     is evaluated on the combined test splits of disease_i and disease_j.
 
     python attr/compute_cka.py \\
@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import os
+import random
 import tempfile
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="transformers")
 from lib.dataset import RadiologyDataset
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 from lib.trainer import build_video_content
+from utils.io import seed_everything
 
 _MODEL_FORWARD_KEYS = frozenset(
     [
@@ -78,7 +80,7 @@ def load_merged_model(adapter_path, base_model_id, hf_token, device):
     dtype = torch.bfloat16
     if adapter_path is None:
         model = AutoModelForImageTextToText.from_pretrained(
-            base_model_id, token=hf_token, torch_dtype=dtype, attn_implementation="eager"
+            base_model_id, token=hf_token, torch_dtype=dtype, attn_implementation="flash_attention_2"
         ).to(device)
         processor = AutoProcessor.from_pretrained(base_model_id, token=hf_token)
         model.eval()
@@ -93,7 +95,7 @@ def load_merged_model(adapter_path, base_model_id, hf_token, device):
     from peft import PeftModel
 
     base = AutoModelForImageTextToText.from_pretrained(
-        base_id, token=hf_token, torch_dtype=dtype, attn_implementation="eager"
+        base_id, token=hf_token, torch_dtype=dtype, attn_implementation="flash_attention_2"
     )
     model = PeftModel.from_pretrained(base, adapter_path).to(device)
     lora_layers = _get_lora_layers(model)
@@ -118,39 +120,54 @@ def _get_lora_layers(peft_model):
 # =============================================================================
 
 
-def build_dataloader(
+def _collect_samples(
     json_path,
     processor,
-    n_samples=-1,
-    disease=None,
-    num_slice=32,
-    img_size=128,
-    temporal_merge_size=2,
-    max_len=8192,
-    video_folder="/tmp",
+    n_samples,
+    disease,
+    num_slice,
+    img_size,
+    temporal_merge_size,
+    max_len,
+    video_folder,
+    disease_only=False,
+    normals_only=False,
 ):
-    """Build a batch_size=1 DataLoader from one or more NACC-style JSON files.
+    """Collect up to n_samples preprocessed records from a single JSON path.
 
-    json_path may be a single path string or a list of paths (merged dataset).
-    n_samples=-1 uses all records.  With disease set, balances disease cases
-    against Normal records (up to n_samples//2 each, or all if unlimited).
+    disease_only=True  — keep only disease cases (requires disease to be set).
+    normals_only=True  — keep only Normal records (disease arg is ignored).
+    Otherwise with disease set, caps at n_samples disease + n_samples normal records.
+    n_samples=-1 collects all matching records.
     """
-    label = json_path if isinstance(json_path, str) else " + ".join(json_path)
-    print(f"[CKA] Loading dataset: {label}  (disease={disease or 'all'}, n={n_samples})")
     dataset = RadiologyDataset(json_path)
     unlimited = n_samples <= 0
-    n_each = (n_samples // 2) if (disease and not unlimited) else None
     os.makedirs(video_folder, exist_ok=True)
 
-    if disease:
-        disease_idx = [
-            i for i, r in enumerate(dataset.data) if r.get("disease") == disease and r.get("NORMAL") != "Normal"
-        ]
-        normal_idx = [i for i, r in enumerate(dataset.data) if r.get("NORMAL") == "Normal"]
-        print(f"[CKA]   {len(disease_idx)} {disease} records, {len(normal_idx)} Normal records")
+    def _is_normal(r):
+        return r.get("NORMAL") == "Normal"
+
+    def _has_disease(r, label):
+        """True if record has the given disease label in its NORMAL field (list or string)."""
+        norm = r.get("NORMAL")
+        if isinstance(norm, list):
+            return label in norm
+        return norm == label
+
+    if normals_only:
+        candidate_idx = [i for i, r in enumerate(dataset.data) if _is_normal(r)]
+        print(f"[CKA]   {len(candidate_idx)} Normal records in {json_path}")
+    elif disease:
+        disease_idx = [i for i, r in enumerate(dataset.data) if _has_disease(r, disease)]
+        normal_idx = [] if disease_only else [i for i, r in enumerate(dataset.data) if _is_normal(r)]
+        label = "disease-only" if disease_only else f"{len(normal_idx)} Normal"
+        print(f"[CKA]   {len(disease_idx)} {disease} records, {label}")
         candidate_idx = disease_idx + normal_idx
     else:
         candidate_idx = list(range(len(dataset)))
+
+    # In balanced mode (disease set, not disease_only/normals_only), cap each class.
+    n_each = n_samples if (disease and not disease_only and not normals_only and not unlimited) else None
 
     samples, n_dis, n_nor = [], 0, 0
     for i in candidate_idx:
@@ -182,10 +199,51 @@ def build_dataloader(
         if n_each is not None and n_dis >= n_each and n_nor >= n_each:
             break
 
-    if len(samples) < 2:
-        raise RuntimeError(f"Only {len(samples)} valid samples from {json_path}")
-    print(f"[CKA] Dataloader: {n_dis} disease + {n_nor} normal = {len(samples)} samples")
-    return DataLoader(samples, batch_size=1, shuffle=True, collate_fn=_collate)
+    print(f"[CKA]   {json_path}: {n_dis} disease + {n_nor} normal = {len(samples)} samples")
+    return samples
+
+
+def build_dataloader(
+    json_path,
+    processor,
+    n_samples=-1,
+    disease=None,
+    num_slice=32,
+    img_size=128,
+    temporal_merge_size=2,
+    max_len=8192,
+    video_folder="/tmp",
+):
+    """Build a batch_size=1 DataLoader from one or more NACC-style JSON files.
+
+    When json_path is a list, n_samples records are collected independently from
+    each path (n_samples per task), then combined.  n_samples=-1 uses all records.
+    With disease set (single-path mode), caps at n_samples disease + n_samples normal.
+    """
+    kwargs = dict(
+        processor=processor,
+        n_samples=n_samples,
+        disease=disease,
+        num_slice=num_slice,
+        img_size=img_size,
+        temporal_merge_size=temporal_merge_size,
+        max_len=max_len,
+        video_folder=video_folder,
+    )
+    if isinstance(json_path, list):
+        label = " + ".join(json_path)
+        print(f"[CKA] Loading dataset: {label}  (n_samples={n_samples} per task)")
+        all_samples = []
+        for path in json_path:
+            all_samples.extend(_collect_samples(path, **kwargs))
+    else:
+        print(f"[CKA] Loading dataset: {json_path}  (disease={disease or 'all'}, n={n_samples})")
+        all_samples = _collect_samples(json_path, **kwargs)
+
+    if len(all_samples) < 2:
+        raise RuntimeError(f"Only {len(all_samples)} valid samples from {json_path}")
+    print(f"[CKA] Dataloader: {len(all_samples)} total samples")
+    return DataLoader(all_samples, batch_size=1, shuffle=True, collate_fn=_collate)
 
 
 def _preprocess(example, processor, num_slice, img_size, temporal_merge_size, max_len, video_folder):
@@ -301,14 +359,17 @@ def _cka_matrix_vectorized(feats1, feats2, layers, device):
         ax = feats1.get(layer)
         ay = feats2.get(layer)
         if ax is None or ay is None:
+            missing = "model1" if ax is None else "model2"
+            print(f"[CKA] NaN layer {layer!r}: no activation from {missing}")
             continue
         x, y = _prep(ax), _prep(ay)
         if x.shape[1] != y.shape[1]:
+            print(f"[CKA] NaN layer {layer!r}: seq-len mismatch ({x.shape[1]} vs {y.shape[1]})")
             continue
         try:
             cka_mat[i, i] = cka_batch(x, y).item()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[CKA] NaN layer {layer!r}: cka_batch raised {type(exc).__name__}: {exc}")
     return cka_mat
 
 
@@ -347,14 +408,14 @@ def compute_cka(model1, model2, layers, dataloader, device, epochs, device2=None
     for name, mod in model1.named_modules():
         if _clean(name) in layer_set:
 
-            def _h1(_, __, out, _n=_clean(name)):
+            def _h1(_m, _i, out, _n=_clean(name)):
                 feats1[_n] = (out if isinstance(out, torch.Tensor) else out[0]).detach()
 
             handles.append(mod.register_forward_hook(_h1))
     for name, mod in model2.named_modules():
         if _clean(name) in layer_set:
 
-            def _h2(_, __, out, _n=_clean(name)):
+            def _h2(_m, _i, out, _n=_clean(name)):
                 feats2[_n] = (out if isinstance(out, torch.Tensor) else out[0]).detach()
 
             handles.append(mod.register_forward_hook(_h2))
@@ -502,15 +563,10 @@ def _parse_args():
     p.add_argument("--base-model", default=None, help="Base model ID; inferred from adapter_config.json if omitted.")
     p.add_argument("--dataset-json", default=None, help="Single JSON path for single-pair mode.")
     p.add_argument(
-        "--dataset-root",
-        default="dataset/naccqa",
-        help="Root directory containing per-disease subfolders with NACC_DATA_test.json "
-             "(used in pairwise mode; each pair loads <root>/<disease>/NACC_DATA_test.json).",
-    )
-    p.add_argument(
-        "--test-filename",
-        default="NACC_DATA_test.json",
-        help="Test split filename inside each disease subfolder (default: NACC_DATA_test.json).",
+        "--attr-json",
+        default="dataset/naccqa/NACC_ATTR_DATA.json",
+        help="Single attribution JSON used in pairwise mode to draw disease-specific and Normal samples "
+        "(default: dataset/naccqa/NACC_ATTR_DATA.json).",
     )
     p.add_argument(
         "--disease",
@@ -528,11 +584,13 @@ def _parse_args():
     p.add_argument("--temporal-merge-size", type=int, default=2)
     p.add_argument("--max-len", type=int, default=8192)
     p.add_argument("--video-folder", default="vllm_cache/cka_tmp")
+    p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
 
 
 def main():
     args = _parse_args()
+    seed_everything(args.seed)
     hf_token = args.hf_token or os.environ.get("HF_TOKEN")
     device2 = args.device2 or args.device
     os.makedirs(args.output, exist_ok=True)
@@ -559,8 +617,7 @@ def main():
         path = os.path.join(args.dataset_root, disease_label, args.test_filename)
         if not os.path.exists(path):
             raise FileNotFoundError(
-                f"Test split not found for '{disease_label}': {path}\n"
-                f"Check --dataset-root and --test-filename."
+                f"Test split not found for '{disease_label}': {path}\n" f"Check --dataset-root and --test-filename."
             )
         return path
 
@@ -576,22 +633,43 @@ def main():
         for k in range(n):
             vis_mat[k, k] = lm_mat[k, k] = 1.0
 
+        # Build a balanced dataloader from the single attr JSON:
+        # n_samples disease records per task + n_samples Normal records in total.
+        attr_json = os.path.abspath(args.attr_json)
+        if not os.path.exists(attr_json):
+            raise FileNotFoundError(f"Attribution JSON not found: {attr_json}\nCheck --attr-json.")
+        print(f"\n[CKA] Building balanced dataloader from {attr_json}  (tasks={labels})")
+        _sample_kwargs = dict(
+            processor=processor,
+            n_samples=args.n_samples,
+            num_slice=args.num_slice,
+            img_size=args.img_size,
+            temporal_merge_size=args.temporal_merge_size,
+            max_len=args.max_len,
+            video_folder=args.video_folder,
+        )
+        all_samples = []
+        for label in labels:
+            print(f"[CKA]  Collecting {args.n_samples} disease records for '{label}'")
+            all_samples.extend(_collect_samples(attr_json, disease=label, disease_only=True, **_sample_kwargs))
+
+        # Collect n_samples Normal records from the same single file.
+        normal_target = args.n_samples if args.n_samples > 0 else -1
+        normal_samples = _collect_samples(
+            attr_json, disease=None, normals_only=True, **{**_sample_kwargs, "n_samples": normal_target}
+        )
+        print(f"[CKA]  Collected {len(normal_samples)} Normal records")
+        all_samples.extend(normal_samples)
+
+        if len(all_samples) < 2:
+            raise RuntimeError(f"Only {len(all_samples)} valid samples — check dataset paths and n_samples.")
+        print(f"[CKA] Dataloader: {len(all_samples)} total samples")
+        random.shuffle(all_samples)
+        dataloader = torch.utils.data.DataLoader(all_samples, batch_size=1, shuffle=False, collate_fn=_collate)
+
         for i in range(n):
             for j in range(i + 1, n):
                 print(f"\n[CKA] Pair {labels[i]}  vs  {labels[j]}  ({len(layers)} lora_B layers)")
-                # Build a per-pair dataloader from the two diseases' test splits.
-                json_paths = [_disease_test_json(labels[i]), _disease_test_json(labels[j])]
-                dataloader = build_dataloader(
-                    json_path=json_paths,
-                    processor=processor,
-                    n_samples=args.n_samples,
-                    disease=None,
-                    num_slice=args.num_slice,
-                    img_size=args.img_size,
-                    temporal_merge_size=args.temporal_merge_size,
-                    max_len=args.max_len,
-                    video_folder=args.video_folder,
-                )
                 mi, _, _ = load_merged_model(ckpt_paths[i], base_model_id, hf_token, args.device)
                 mj, _, _ = load_merged_model(ckpt_paths[j], base_model_id, hf_token, device2)
                 cka_mat = compute_cka(mi, mj, layers, dataloader, args.device, args.epochs, device2)

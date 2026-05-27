@@ -8,7 +8,7 @@ import torch
 from lib.model import load_model
 from lib.dataset import RadiologyDataset
 from lib.trainer import MRIVideoDataset
-from utils.io import get_assistant_marker_variants, mask_labels_for_assistant
+from utils.io import get_assistant_marker_variants, mask_labels_for_assistant, seed_everything
 
 
 HOOK_TARGETS = {
@@ -258,4 +258,5 @@ if __name__ == "__main__":
     with open(config_path) as f:
         config = yaml.safe_load(f)
 
+    seed_everything(config.get("seed", 42))
     compute_attributions(json_path=json_path, config=config, out_dir=out_dir)

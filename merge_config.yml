@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: 'Hemorrhage'
-experiment_name: 'top5_layers_pg'
+dataset_name: 'WhiteMatterHyperintensity'
+experiment_name: 'experiment_E_PGDSteps'
 
 # =============================================================================
 # Model

@@ -1,7 +1,7 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "Hemorrhage"
+dataset_name: "WhiteMatterHyperintensity"
 experiment_name: 'MULTI_TASK'
 
 # =============================================================================

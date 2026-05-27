@@ -91,17 +91,20 @@ EOF
 
 # == Checkpoint JOBS ========================================================
 experiment_name="MULTI_TASK"
+submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-440"
+submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-460"
+submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-500"
 
-submit "${experiment_name}" "Hemorrhage" "checkpoint-440"
-submit "${experiment_name}" "Hemorrhage" "checkpoint-460"
-submit "${experiment_name}" "Hemorrhage" "checkpoint-500"
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-140"
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-200"
+# submit "${experiment_name}" "Hemorrhage" "checkpoint-220"
 
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-440"
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-460"
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-500"
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-260"
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-280"
+# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-300"
 
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-440"
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-460"
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-500"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-200"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-260"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-300"
 
 

@@ -49,11 +49,14 @@ from lib.model import load_model, _expand_lora_targets
 from lib.dataset import RadiologyDataset
 from lib.trainer import MRIVideoDataset
 from pruners import compute_projection_fim
+from utils.io import seed_everything
 
 
 def main(config_path, json_path, out_path, sparsity, n_samples, n_rounds):
     with open(config_path) as f:
         config = yaml.safe_load(f)
+
+    seed_everything(config.get("seed", 42))
 
     # Override for calibration: no LoRA, eager attention (required for backward hooks).
     calib_config = {

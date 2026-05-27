@@ -14,10 +14,10 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # ── Per-experiment adapter paths ──────────────────────────────────────────────
 # Edit checkpoint numbers to match your saved checkpoints.
-TOP5_LAYERS_PG_PATHS=(
-    "save_folder/checkpoints/top5_layers_pg/Hemorrhage/checkpoint-340"
-    "save_folder/checkpoints/top5_layers_pg/TemporalAtrophy/checkpoint-520"
-    "save_folder/checkpoints/top5_layers_pg/FrontalAtrophy/checkpoint-460"
+experiment_E_PGDSteps_PATHS=(
+    "save_folder/checkpoints/experiment_E_PGDSteps/Hemorrhage/checkpoint-140"
+    "save_folder/checkpoints/experiment_E_PGDSteps/TemporalAtrophy/checkpoint-400"
+    "save_folder/checkpoints/experiment_E_PGDSteps/FrontalAtrophy/checkpoint-300"
 )
 
 # ── Submission helper ─────────────────────────────────────────────────────────
@@ -97,11 +97,11 @@ EOF
 }
 
 # ── Submit jobs ───────────────────────────────────────────────────────────────
-DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)
-ALGORITHMS=(linear ties)
+DATASETS=(WhiteMatterHyperintensity) # Hemorrhage TemporalAtrophy FrontalAtrophy
+ALGORITHMS=(linear)
 
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "top5_layers_pg" "$algo" "$ds" "${TOP5_LAYERS_PG_PATHS[@]}"
+        submit_merge "experiment_E_PGDSteps" "$algo" "$ds" "${experiment_E_PGDSteps_PATHS[@]}"
     done
 done

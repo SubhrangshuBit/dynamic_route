@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "multitask" # Use multitask for all
-experiment_name: 'MULTI_TASK'
+dataset_name: "FrontalAtrophy" # Use multitask for all
+experiment_name: 'ALL_LORA_N'
 
 # =============================================================================
 # Model
@@ -50,11 +50,11 @@ lora_alpha_pattern:
 lora_top_k_algo: "all" # "all"
 lora_top_k: null
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"            # omit or "default" for standard PEFT init
-lora_proj_space: "column_space"      # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_proj_sv_pct: null                # fraction of singular value energy explained by top-k vectors (null = all)
+lora_init_mode: "null_space"            # omit or "default" for standard PEFT init
+lora_proj_space: null      # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_proj_sv_pct: 0.80                # fraction of singular value energy explained by top-k vectors (null = all)
 lora_grad_projection: false           # omit or false to skip projection hooks
-lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
+lora_grad_projection_steps: 150     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -94,7 +94,7 @@ val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_val.json"
 
 # Task: "QA", "RRG", or "ALL"
 task: "QA"
-use_multitask: True
+use_multitask: False
 multitask_base_dir: "dataset/naccqa"
 # Restrict multi-task loading to these subdirectory names; set to null (or omit) to load all tasks.
 multitask_tasks:
@@ -134,9 +134,9 @@ attn_implementation: "flash_attention_2"
 
 # Optimizer
 optim: "adamw_torch"
-learning_rate: 0.00005
+learning_rate: 0.00001
 lr_scheduler_type: "cosine"
-warmup_ratio: 0.08
+warmup_ratio: 0.05
 weight_decay: 0.15
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
@@ -159,7 +159,7 @@ save_total_limit: 3
 save_only_model: False
 logging_steps: 1
 log_save_platform: "wandb"
-wandb_project: "GRAM"
+wandb_project: "dynamic_route"
 wandb_run_name: "${dataset_name}_${experiment_name}"
 
 # Resume from checkpoint (uncomment to use)

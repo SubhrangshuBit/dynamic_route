@@ -647,6 +647,8 @@ def trainer_loader(
 
     training_args = TrainingArguments(
         output_dir=output_dir,
+        seed=config.get("seed", 42),
+        data_seed=config.get("seed", 42),
         num_train_epochs=num_training_epoch,
         per_device_train_batch_size=config.get("train_batch_size"),
         per_device_eval_batch_size=1,

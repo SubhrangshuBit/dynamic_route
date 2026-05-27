@@ -22,11 +22,15 @@ EXPERIMENT="${1:?Usage: $0 <experiment_name>}"
 declare -A EXPERIMENT_PATHS
 EXPERIMENT_PATHS["experiment_B"]="save_folder/checkpoints/experiment_B/Hemorrhage/checkpoint-300 save_folder/checkpoints/experiment_B/TemporalAtrophy/checkpoint-200 save_folder/checkpoints/experiment_B/FrontalAtrophy/checkpoint-200"
 
+EXPERIMENT_PATHS["ALL_LORA"]="save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300 save_folder/checkpoints/ALL_LORA/TemporalAtrophy/checkpoint-260 save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300"
+
 EXPERIMENT_PATHS["ALL_LORA_PGD"]="save_folder/checkpoints/ALL_LORA_PGD/Hemorrhage/checkpoint-500 save_folder/checkpoints/ALL_LORA_PGD/TemporalAtrophy/checkpoint-540 save_folder/checkpoints/ALL_LORA_PGD/FrontalAtrophy/checkpoint-160"
 
 EXPERIMENT_PATHS["top5_layers_pg"]="save_folder/checkpoints/top5_layers_pg/Hemorrhage/checkpoint-340 save_folder/checkpoints/top5_layers_pg/TemporalAtrophy/checkpoint-520 save_folder/checkpoints/top5_layers_pg/FrontalAtrophy/checkpoint-460"
 
-EXPERIMENT_PATHS["experiment_E_PGDSteps"]="save_folder/checkpoints/experiment_E_PGDSteps/Hemorrhage/checkpoint-140 save_folder/checkpoints/experiment_E_PGDSteps/TemporalAtrophy/checkpoint-500 save_folder/checkpoints/experiment_E_PGDSteps/FrontalAtrophy/checkpoint-300"
+EXPERIMENT_PATHS["experiment_E_PGDSteps"]="save_folder/checkpoints/experiment_E_PGDSteps/Hemorrhage/checkpoint-140 save_folder/checkpoints/experiment_E_PGDSteps/TemporalAtrophy/checkpoint-400 save_folder/checkpoints/experiment_E_PGDSteps/FrontalAtrophy/checkpoint-300"
+
+EXPERIMENT_PATHS["ALL_LORA_PGD_N"]="save_folder/checkpoints/ALL_LORA_PGD_N/Hemorrhage/checkpoint-520 save_folder/checkpoints/ALL_LORA_PGD_N/TemporalAtrophy/checkpoint-720 save_folder/checkpoints/ALL_LORA_PGD_N/FrontalAtrophy/checkpoint-300"
 
 EXPERIMENT_PATHS["PGD_N"]="save_folder/checkpoints/PGD_N/Hemorrhage/checkpoint-520 save_folder/checkpoints/PGD_N/TemporalAtrophy/checkpoint-500 save_folder/checkpoints/PGD_N/FrontalAtrophy/checkpoint-320"
 
@@ -39,7 +43,7 @@ read -ra LORA_PATHS <<< "${EXPERIMENT_PATHS[$EXPERIMENT]}"
 NUM_ADAPTERS="${#LORA_PATHS[@]}"
 
 # ── Sweep grid ────────────────────────────────────────────────────────────────
-WEIGHTS=(1.0) # 0.1 0.3 0.5 0.7 0.9
+WEIGHTS=(0.1 0.3 0.5 0.7 0.9 1.0)
 DENSITIES=(0.3 0.5 0.7 0.9)
 DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)
 

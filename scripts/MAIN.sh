@@ -31,7 +31,7 @@ submit() {
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=80G \
-        -l  h_rt=48:00:00 \
+        -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -72,4 +72,4 @@ EOF
 }
 
 # == CUSTOM submit JOBS ========================================================
-submit "MULTI_TASK" "multitask"
+submit "ALL_LORA_N" "FrontalAtrophy"
