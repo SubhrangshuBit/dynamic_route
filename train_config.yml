@@ -45,6 +45,7 @@ lora_alpha_pattern:
 # lora_top_k_algo: algorithm to choose which layers receive adapters.
 #   "all"    – apply LoRA to every resolved target module (default).
 #   "random" – randomly sample lora_top_k modules without replacement.
+#   "top-k"  – Choose the Top-K (max+min) lora_top_k modules without replacement.
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
 lora_top_k_algo: "all" # all top-grads
