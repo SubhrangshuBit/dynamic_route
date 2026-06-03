@@ -284,7 +284,7 @@ def init_lora_weights(model, mode: str = "default", svd_cache: dict | None = Non
     Re-initialise all LoRA A/B matrices for every active adapter.
 
     default:      standard PEFT init — A ~ N(0,σ²), B = 0.
-    column_space: A ← last-r right singular vectors of W_0 (smallest singular values), B = 0.
+    column_space: A ← first-r right singular vectors of W_0 (largest singular values), B = 0.
     null_space:   A ← r vectors from the null space of W_0 (SVD near-zero singular vectors,
                   supplemented by the orthogonal complement via QR for wide matrices), B = 0.
 
@@ -358,7 +358,7 @@ def init_lora_weights(model, mode: str = "default", svd_cache: dict | None = Non
                     print(f"[LoRA init] WARNING: no SVD for '{name}'; falling back to default init")
                     _fallback_default(A_param, B_param)
                     continue
-                A_init = Vh[-r:, :].to(A_param.dtype)  # last-r right singular vectors (smallest σ)
+                A_init = Vh[:r, :].to(A_param.dtype)  # first-r right singular vectors (largest σ — row space of W_0)
                 with _zero3_gather([A_param, B_param], modifier_rank=0):
                     with torch.no_grad():
                         A_param.copy_(A_init)
@@ -499,6 +499,19 @@ def register_gradient_projection_hooks(
         if max_k is not None:
             k = min(k, max_k)
 
+        # Bug-5 guard: column_space keeps only the top-k subspace, so a rank-r
+        # adapter with r > k cannot be confined there — the extra r-k directions
+        # seeded by column_space init leak into ΔW's row space and never receive a
+        # projected gradient.  Require k >= r so init and projection agree.
+        # (null_space keeps Vh[k:], a (rank-k)-dim subspace that is large by
+        # construction, so this mismatch does not arise there.)
+        if mode == "column_space" and module.lora_A:
+            r_adapter = next(iter(module.lora_A.values())).weight.shape[0]
+            assert k >= r_adapter, (
+                f"[LoRA proj] column_space projection for '{name}' selected k={k} < lora_r={r_adapter}; "
+                f"raise lora_proj_sv_pct / lora_proj_max_k so the projected subspace can hold the adapter rank."
+            )
+
         if mode == "column_space":
             U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
             Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
@@ -541,6 +554,52 @@ def register_gradient_projection_hooks(
         f"[LoRA proj] Registered {len(handles)} gradient projection hooks (mode={mode}, sv_pct={sv_pct}, max_k={max_k})"
     )
     return handles
+
+
+def reproject_lora_parameters(model) -> None:
+    """
+    Re-project lora_A rows / lora_B columns back onto the frozen W_0 SVD subspaces.
+
+    The backward hooks in register_gradient_projection_hooks only project the
+    *gradient*.  Under an adaptive optimizer (AdamW) the per-coordinate second-
+    moment preconditioning, and decoupled weight decay, are diagonal operations
+    that do not commute with the (dense, non-axis-aligned) subspace projector, so
+    the realised parameter step leaves the intended subspace.  The off-subspace
+    drift then accumulates in the parameters over training and ΔW = B·A is no
+    longer confined — i.e. the hooks alone only enforce projected GD under plain
+    SGD, not AdamW.
+
+    Calling this once after every optimizer step re-projects the parameters
+    themselves (A's rows onto span(Vh_k), B's columns onto span(U_k)), restoring
+    exact subspace confinement (true projected GD) regardless of optimizer.
+
+    Uses the U_k / Vh_k buffers registered on each LoRA module, tracked via
+    model._lora_proj_cleanup.  No-op once the projection phase has ended and the
+    buffers have been freed.
+    """
+    cleanup = getattr(model, "_lora_proj_cleanup", None)
+    if not cleanup:
+        return
+
+    for module, buf_u, buf_vh in cleanup:
+        U_k = getattr(module, buf_u, None)
+        Vh_k = getattr(module, buf_vh, None)
+        if U_k is None or Vh_k is None:
+            continue
+        for adapter_name in list(module.lora_A.keys()):
+            A_param = module.lora_A[adapter_name].weight  # r × d_in
+            B_param = module.lora_B[adapter_name].weight  # d_out × r
+            with _zero3_gather([A_param, B_param], modifier_rank=0):
+                with torch.no_grad():
+                    # Compute in float32 (SVD buffers are float32) for stability,
+                    # then cast back to the parameter dtype (typically bf16).
+                    Vh = Vh_k.to(device=A_param.device, dtype=torch.float32)
+                    U = U_k.to(device=B_param.device, dtype=torch.float32)
+                    # Associativity chosen to avoid materialising d×d projectors.
+                    A_proj = (A_param.data.float() @ Vh.T) @ Vh  # rows → span(Vh_k)
+                    B_proj = U @ (U.T @ B_param.data.float())     # cols → span(U_k)
+                    A_param.copy_(A_proj.to(A_param.dtype))
+                    B_param.copy_(B_proj.to(B_param.dtype))
 
 
 # =============================================================================
