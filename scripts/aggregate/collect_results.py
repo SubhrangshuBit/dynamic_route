@@ -341,12 +341,18 @@ def collect():
                 if ds_baccs:
                     avg_bacc_per_seed.append(sum(ds_baccs) / len(ds_baccs))
 
-            m_avg_acc, _ = mean_std(avg_acc_per_seed)
-            m_avg_f1, _ = mean_std(avg_f1_per_seed)
-            m_avg_bacc, _ = mean_std(avg_bacc_per_seed)
+            m_avg_acc, s_avg_acc = mean_std(avg_acc_per_seed)
+            m_avg_f1, s_avg_f1 = mean_std(avg_f1_per_seed)
+            m_avg_bacc, s_avg_bacc = mean_std(avg_bacc_per_seed)
             row["Avg Acc"] = m_avg_acc
+            row["Avg Acc Std"] = s_avg_acc
             row["Avg F1"] = m_avg_f1
+            row["Avg F1 Std"] = s_avg_f1
             row["Avg BAcc"] = m_avg_bacc
+            row["Avg BAcc Std"] = s_avg_bacc
+            row["Avg Acc ± Std"] = fmt(m_avg_acc, s_avg_acc)
+            row["Avg F1 ± Std"] = fmt(m_avg_f1, s_avg_f1)
+            row["Avg BAcc ± Std"] = fmt(m_avg_bacc, s_avg_bacc)
             summary_rows.append(row)
 
             # ── Aggregate Q-Type across seeds ─────────────────────────────────
@@ -395,7 +401,7 @@ def collect():
 SUMMARY_DISPLAY_COLS = (
     ["Group", "LoRA Location", "Grad Desc", "Algorithm", "N Seeds"]
     + [f"{ds} {m} ± Std" for ds in DATASETS for m in ["Acc", "F1", "BAcc"]]
-    + ["Avg Acc", "Avg F1", "Avg BAcc"]
+    + ["Avg Acc ± Std", "Avg F1 ± Std", "Avg BAcc ± Std"]
 )
 
 RAW_COLS = ["Group", "LoRA Location", "Grad Desc", "Seed", "Algorithm", "Dataset", "Acc", "F1", "BAcc"]
@@ -460,9 +466,9 @@ def print_summary(summary_rows):
             for ds in DATASETS
         )
         avg = (
-            f"{fmt(r.get('Avg Acc'), None):>13} "
-            f"{fmt(r.get('Avg F1'), None):>13} "
-            f"{fmt(r.get('Avg BAcc'), None):>13}"
+            f"{fmt(r.get('Avg Acc'), r.get('Avg Acc Std')):>13} "
+            f"{fmt(r.get('Avg F1'), r.get('Avg F1 Std')):>13} "
+            f"{fmt(r.get('Avg BAcc'), r.get('Avg BAcc Std')):>13}"
         )
         print(f"{r['Group']:<30}  {r['Algorithm']:<18}  {ds_cols}  {avg}")
 
