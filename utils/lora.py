@@ -83,14 +83,19 @@ def _extract_lora_tag(adapter_path):
     """
     Extract a '{dataset_name}@{checkpoint_num}' tag from an adapter path.
 
-    Expects paths of the form .../checkpoints/{experiment}/{dataset}/checkpoint-{N}.
+    Expects paths of the form .../checkpoints/{experiment}/{dataset}/seed{N}/checkpoint-{K}.
     Falls back to the last path component if the checkpoint pattern is not found.
     """
     parts = os.path.normpath(os.path.abspath(adapter_path)).split(os.sep)
     for i, part in enumerate(parts):
         if part.startswith("checkpoint-"):
-            ckpt_num = part[len("checkpoint-") :]
-            dataset_name = parts[i - 1] if i > 0 else "unknown"
+            ckpt_num = part[len("checkpoint-"):]
+            parent = parts[i - 1] if i > 0 else "unknown"
+            # Immediate parent is seed{N} — step up to the dataset directory.
+            if parent.startswith("seed") and parent[4:].isdigit() and i >= 2:
+                dataset_name = parts[i - 2]
+            else:
+                dataset_name = parent
             return f"{dataset_name}@{ckpt_num}"
     return os.path.basename(adapter_path.rstrip(os.sep))
 

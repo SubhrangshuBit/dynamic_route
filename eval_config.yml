@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "WhiteMatterHyperintensity"
-experiment_name: 'MULTI_TASK'
+dataset_name: "test"
+experiment_name: "test"
 
 # =============================================================================
 # Model
@@ -15,7 +15,7 @@ model_id: "Qwen/Qwen3.5-4B"
 use_lora: True
   
 lora_path: [
-  'save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-200'
+  'save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-'
 ] # Multiple: Merges linearly with weights set to 1.0
 
 # DO NOT: unfreeze vision components alongside LoRA
@@ -32,10 +32,6 @@ test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
 # Task: "QA", "RRG", or "ALL"
 task: "QA"
 
-# K-Fold cross validation
-use_kfold: False
-n_splits: 3
-
 # =============================================================================
 # MRI Configuration
 # =============================================================================
@@ -44,44 +40,14 @@ num_slice: 32            # Max slices selected per volume
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # =============================================================================
-# Training
+# Evaluation
 # =============================================================================
-train_batch_size: 1
-train_max_len: 32768
-num_training_epoch: 3
-dataloader_num_workers: 6
-
-# Optimizer
-optim: "adamw_torch"
-learning_rate: 0.00005
-lr_scheduler_type: "cosine"
-warmup_ratio: 0.05
-weight_decay: 0.01
-max_grad_norm: 1.0
-gradient_accumulation_steps: 8
-gradient_checkpointing: True
-
 # Precision (bf16 recommended for Ampere+ GPUs)
 fp16: False
 bf16: True
 
 # Device
 device_map: "auto"
-
-# =============================================================================
-# Checkpointing & Logging
-# =============================================================================
-save_strategy: "steps"
-save_steps: 100
-save_total_limit: 3
-save_only_model: False
-logging_steps: 1
-log_save_platform: "wandb"
-wandb_project: "dynamic_route"
-wandb_run_name: "${experiment_name}"
-
-# Resume from checkpoint (uncomment to use)
-# resume_from_checkpoint: "${save_dir}/checkpoint-100/"
 
 # =============================================================================
 # Paths  (${dataset_name} is substituted automatically)

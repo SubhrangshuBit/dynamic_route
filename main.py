@@ -56,7 +56,22 @@ def main(config):
 
 
 if __name__ == "__main__":
-    config = load_config(file_name="train_config.yml")
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--seed", type=int, default=None, help="Random seed (overrides train_config.yml)")
+    parser.add_argument("--dataset_name", type=str, default=None, help="Dataset name (overrides train_config.yml)")
+    cli_args, _ = parser.parse_known_args()
+
+    # Build pre-resolution overrides so path templates (which reference ${seed}
+    # and ${dataset_name}) pick up the correct values before substitution.
+    overrides = {}
+    if cli_args.seed is not None:
+        overrides["seed"] = cli_args.seed
+    if cli_args.dataset_name is not None:
+        overrides["dataset_name"] = cli_args.dataset_name
+
+    config = load_config(file_name="train_config.yml", overrides=overrides if overrides else None)
     seed_everything(config.get("seed", 42))
     dataset_name = config.get("dataset_name")
 

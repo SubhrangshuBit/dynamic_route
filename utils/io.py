@@ -101,12 +101,21 @@ def load_dataset(path: str, config, processor):
     return MRIVideoDataset(raw, config, processor)
 
 
-def load_config(file_name):
-    """Load and resolve variable substitutions in a YAML config file."""
+def load_config(file_name, overrides=None):
+    """Load and resolve variable substitutions in a YAML config file.
+
+    overrides: optional dict of key/value pairs applied to the raw config
+    *before* ``${...}`` template substitution, so path templates like
+    ``save_dir: "save_folder/checkpoints/${experiment_name}/..."`` pick up the
+    overridden values.
+    """
     from string import Template
 
     with open(file_name, "r") as fopen:
         config = yaml.load(fopen, Loader=yaml.FullLoader)
+
+    if overrides:
+        config.update(overrides)
 
     def _resolve(obj, mapping):
         if isinstance(obj, dict):

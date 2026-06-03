@@ -157,7 +157,8 @@ def _select_top_k_modules(
             normal = df[df.disease == "Normal"].set_index("layer")["value"]
             normal_values = df["layer"].map(normal)
             df["grad_ratio"] = df["value"] / (df["value"] + normal_values)
-            # NOTE: Returns the set of top-k max gradient ratio
+            # NOTE: Returns the set of top-k (K=1,2,...N)
+            # Setting K automatically chooses max=5 and min=5 gradient ratio layers
             return set(
                 df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist()
             ) | set(df[df.disease == disease].sort_values("grad_ratio", ascending=False).tail(k)["layer"].tolist())
@@ -245,7 +246,40 @@ def _zero3_gather(params: list, modifier_rank=None):
         return contextlib.nullcontext()
 
 
-def init_lora_weights(model, mode: str = "default") -> None:
+def _compute_svd_cache(model) -> dict:
+    """
+    Compute economy SVD of every LoRA base weight once and return a dict
+    {module_name: (U, S, Vh)} stored on CPU.
+
+    Shared between init_lora_weights and register_gradient_projection_hooks
+    so that SVD is never computed twice per layer.  Tensors are kept on CPU
+    to avoid holding large float32 matrices on the GPU during initialisation;
+    they are moved to the appropriate device on demand when consumed.
+    """
+    try:
+        from peft.tuners.lora.layer import LoraLayer
+    except ImportError as exc:
+        raise ImportError("peft is required for _compute_svd_cache") from exc
+
+    cache = {}
+    for name, module in model.named_modules():
+        if not isinstance(module, LoraLayer):
+            continue
+        w_param = _get_lora_base_param(module)
+        if w_param is None:
+            continue
+        try:
+            with _zero3_gather([w_param], modifier_rank=None):
+                W0_f = w_param.data.float()
+                U, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)
+                cache[name] = (U.cpu(), S.cpu(), Vh.cpu())
+        except Exception as exc:
+            print(f"[SVD cache] WARNING: SVD failed for '{name}' ({exc}); skipping")
+    print(f"[SVD cache] Computed SVD for {len(cache)} LoRA modules")
+    return cache
+
+
+def init_lora_weights(model, mode: str = "default", svd_cache: dict | None = None) -> None:
     """
     Re-initialise all LoRA A/B matrices for every active adapter.
 
@@ -253,6 +287,9 @@ def init_lora_weights(model, mode: str = "default") -> None:
     column_space: A ← last-r right singular vectors of W_0 (smallest singular values), B = 0.
     null_space:   A ← r vectors from the null space of W_0 (SVD near-zero singular vectors,
                   supplemented by the orthogonal complement via QR for wide matrices), B = 0.
+
+    svd_cache: optional dict {module_name: (U, S, Vh)} from _compute_svd_cache.
+               When provided, SVD is read from the cache instead of recomputed.
     """
     try:
         from peft.tuners.lora.layer import LoraLayer
@@ -261,6 +298,44 @@ def init_lora_weights(model, mode: str = "default") -> None:
 
     if mode not in ("default", "column_space", "null_space"):
         raise ValueError(f"init_lora_weights: unknown mode '{mode}'")
+
+    def _fallback_default(A_param, B_param):
+        with _zero3_gather([A_param, B_param], modifier_rank=0):
+            torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
+            torch.nn.init.zeros_(B_param)
+
+    def _get_Vh(name, module, w_param):
+        """Return Vh (full economy, float32, on w_param device) or None on failure."""
+        if svd_cache and name in svd_cache:
+            _, _, Vh = svd_cache[name]
+            return Vh.to(device=A_param.device if w_param is None else w_param.device)
+        if w_param is None:
+            return None
+        try:
+            with _zero3_gather([w_param], modifier_rank=None):
+                W0_f = w_param.data.float()
+                _, _, Vh = torch.linalg.svd(W0_f, full_matrices=False)
+            return Vh
+        except Exception as exc:
+            print(f"[LoRA init] WARNING: SVD failed for '{name}' ({exc})")
+            return None
+
+    def _get_SVh(name, module, w_param):
+        """Return (S, Vh) (full economy, float32, on w_param device) or (None, None)."""
+        if svd_cache and name in svd_cache:
+            _, S, Vh = svd_cache[name]
+            dev = A_param.device if w_param is None else w_param.device
+            return S.to(device=dev), Vh.to(device=dev)
+        if w_param is None:
+            return None, None
+        try:
+            with _zero3_gather([w_param], modifier_rank=None):
+                W0_f = w_param.data.float()
+                _, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)
+            return S, Vh
+        except Exception as exc:
+            print(f"[LoRA init] WARNING: SVD failed for '{name}' ({exc})")
+            return None, None
 
     for name, module in model.named_modules():
         if not isinstance(module, LoraLayer):
@@ -274,96 +349,73 @@ def init_lora_weights(model, mode: str = "default") -> None:
             r = A_param.shape[0]
 
             if mode == "default":
-                with _zero3_gather([A_param, B_param], modifier_rank=0):
-                    torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                    torch.nn.init.zeros_(B_param)
+                _fallback_default(A_param, B_param)
                 continue
 
             if mode == "column_space":
-                if w_param is None:
-                    print(f"[LoRA init] WARNING: no base weight found for '{name}'; skipping column_space init")
-                    with _zero3_gather([A_param, B_param], modifier_rank=0):
-                        torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                        torch.nn.init.zeros_(B_param)
+                Vh = _get_Vh(name, module, w_param)
+                if Vh is None:
+                    print(f"[LoRA init] WARNING: no SVD for '{name}'; falling back to default init")
+                    _fallback_default(A_param, B_param)
                     continue
-
-                with _zero3_gather([w_param, A_param, B_param], modifier_rank=0):
-                    W0_f = w_param.data.float()
-                    try:
-                        _, _, Vh = torch.linalg.svd(W0_f, full_matrices=False)  # Vh: r_full × d_in
-                    except Exception as exc:
-                        print(f"[LoRA init] WARNING: SVD failed for '{name}' ({exc}); falling back to default init")
-                        torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                        torch.nn.init.zeros_(B_param)
-                        continue
-
-                    A_init = Vh[-r:, :].to(A_param.dtype)  # last-r right singular vectors (smallest σ)
+                A_init = Vh[-r:, :].to(A_param.dtype)  # last-r right singular vectors (smallest σ)
+                with _zero3_gather([A_param, B_param], modifier_rank=0):
                     with torch.no_grad():
                         A_param.copy_(A_init)
                         torch.nn.init.zeros_(B_param)
                 continue
 
             if mode == "null_space":
-                if w_param is None:
-                    print(f"[LoRA init] WARNING: no base weight found for '{name}'; skipping null_space init")
-                    with _zero3_gather([A_param, B_param], modifier_rank=0):
-                        torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                        torch.nn.init.zeros_(B_param)
+                S, Vh = _get_SVh(name, module, w_param)
+                if S is None:
+                    print(f"[LoRA init] WARNING: no SVD for '{name}'; falling back to default init")
+                    _fallback_default(A_param, B_param)
                     continue
 
-                with _zero3_gather([w_param, A_param, B_param], modifier_rank=0):
-                    W0_f = w_param.data.float()
-                    d_out, d_in = W0_f.shape
-                    try:
-                        _, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)  # Vh: k × d_in
-                    except Exception as exc:
-                        print(f"[LoRA init] WARNING: SVD failed for '{name}' ({exc}); falling back to default init")
-                        torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                        torch.nn.init.zeros_(B_param)
+                d_out = B_param.shape[0]
+                d_in = A_param.shape[1]
+                k = S.shape[0]
+                eps = 1e-3
+                tol = (S[0] * max(d_out, d_in) * eps) if S[0] > 0 else eps
+
+                null_mask = S < tol
+                null_vecs = Vh[null_mask]  # near-zero singular vectors
+
+                # For wide matrices (d_in > d_out) recover the additional null space via complete QR.
+                _QR_SIZE_LIMIT = 8192
+                if d_in > k:
+                    if d_in <= _QR_SIZE_LIMIT:
+                        try:
+                            Q, _ = torch.linalg.qr(Vh.T, mode="complete")  # d_in × d_in
+                            extra_null = Q[:, k:].T  # (d_in - k) × d_in
+                            null_vecs = torch.cat([null_vecs, extra_null], dim=0)
+                        except Exception as exc:
+                            print(
+                                f"[LoRA init] WARNING: null-space QR failed for '{name}' ({exc}); using SVD null vectors only"
+                            )
+                    else:
+                        print(
+                            f"[LoRA init] '{name}': d_in={d_in} > QR size limit ({_QR_SIZE_LIMIT}); using SVD-only null space"
+                        )
+
+                n_null = null_vecs.shape[0]
+                if n_null >= r:
+                    A_init = null_vecs[:r]
+                else:
+                    non_null_vh = Vh[~null_mask]  # descending σ order
+                    small_vecs = non_null_vh.flip(0)  # ascending σ order
+                    n_needed = r - n_null
+                    supplement = small_vecs[:n_needed]
+                    A_init = torch.cat([null_vecs, supplement], dim=0) if n_null > 0 else supplement
+                    if A_init.shape[0] < r:
+                        print(
+                            f"[LoRA init] WARNING: only {A_init.shape[0]}/{r} null-space vectors "
+                            f"for '{name}'; falling back to default init"
+                        )
+                        _fallback_default(A_param, B_param)
                         continue
 
-                    k = S.shape[0]
-                    eps = 1e-3
-                    tol = (S[0] * max(d_out, d_in) * eps) if S[0] > 0 else eps
-
-                    null_mask = S < tol
-                    null_vecs = Vh[null_mask]  # near-zero singular vectors
-
-                    # For wide matrices (d_in > d_out) recover the additional null space via complete QR.
-                    _QR_SIZE_LIMIT = 8192
-                    if d_in > k:
-                        if d_in <= _QR_SIZE_LIMIT:
-                            try:
-                                Q, _ = torch.linalg.qr(Vh.T, mode="complete")  # d_in × d_in
-                                extra_null = Q[:, k:].T  # (d_in - k) × d_in
-                                null_vecs = torch.cat([null_vecs, extra_null], dim=0)
-                            except Exception as exc:
-                                print(
-                                    f"[LoRA init] WARNING: null-space QR failed for '{name}' ({exc}); using SVD null vectors only"
-                                )
-                        else:
-                            print(
-                                f"[LoRA init] '{name}': d_in={d_in} > QR size limit ({_QR_SIZE_LIMIT}); using SVD-only null space"
-                            )
-
-                    n_null = null_vecs.shape[0]
-                    if n_null >= r:
-                        A_init = null_vecs[:r]
-                    else:
-                        non_null_vh = Vh[~null_mask]  # descending σ order
-                        small_vecs = non_null_vh.flip(0)  # ascending σ order
-                        n_needed = r - n_null
-                        supplement = small_vecs[:n_needed]
-                        A_init = torch.cat([null_vecs, supplement], dim=0) if n_null > 0 else supplement
-                        if A_init.shape[0] < r:
-                            print(
-                                f"[LoRA init] WARNING: only {A_init.shape[0]}/{r} null-space vectors "
-                                f"for '{name}'; falling back to default init"
-                            )
-                            torch.nn.init.kaiming_uniform_(A_param, a=5**0.5)
-                            torch.nn.init.zeros_(B_param)
-                            continue
-
+                with _zero3_gather([A_param, B_param], modifier_rank=0):
                     with torch.no_grad():
                         A_param.copy_(A_init[:r].to(A_param.dtype))
                         torch.nn.init.zeros_(B_param)
@@ -372,7 +424,13 @@ def init_lora_weights(model, mode: str = "default") -> None:
     print(f"[LoRA init] Completed weight initialisation (mode={mode})")
 
 
-def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct: float | None = None) -> list:
+def register_gradient_projection_hooks(
+    model,
+    mode: str = "column_space",
+    sv_pct: float | None = None,
+    max_k: int | None = None,
+    svd_cache: dict | None = None,
+) -> list:
     """
     Register backward hooks projecting lora_A/B gradients via SVD of W_0.
 
@@ -381,7 +439,16 @@ def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct
       null_space:   use the remaining singular vectors (those not in the top-k).
     sv_pct=None uses all singular vectors.
 
+    max_k: hard cap on k after sv_pct selection.  Prevents degenerate full-rank
+           projection on near-isotropic layers where sv_pct would select k ≈ rank(W_0).
+           Recommended: set to a small multiple of lora_r (e.g. 4×r).
+
+    svd_cache: optional {module_name: (U, S, Vh)} from _compute_svd_cache.
+               When provided, SVD is read from the cache instead of recomputed.
+
     Returns hook handles; keep alive for the duration of training.
+    Stores cleanup metadata as model._lora_proj_cleanup for buffer removal when
+    hooks are later removed.
     """
     try:
         from peft.tuners.lora.layer import LoraLayer
@@ -392,22 +459,31 @@ def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct
         raise ValueError(f"Unknown projection mode '{mode}'")
 
     handles = []
+    cleanup_info = []  # [(module, buf_u_name, buf_vh_name), ...]
 
     for name, module in model.named_modules():
         if not isinstance(module, LoraLayer):
             continue
 
         w_param = _get_lora_base_param(module)
-        if w_param is None:
-            print(f"[LoRA proj] WARNING: no base weight for '{name}'; skipping")
-            continue
 
-        try:
-            with _zero3_gather([w_param], modifier_rank=None):
-                W0_f = w_param.data.float()
-                U, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)  # U: d_out×k, Vh: k×d_in
-        except Exception as exc:
-            print(f"[LoRA proj] WARNING: SVD failed for '{name}' ({exc}); skipping")
+        # Obtain U, S, Vh — from cache or by computing SVD.
+        if svd_cache and name in svd_cache:
+            U, S, Vh = svd_cache[name]
+            dev = w_param.device if w_param is not None else next(module.parameters()).device
+            U = U.to(device=dev)
+            S = S.to(device=dev)
+            Vh = Vh.to(device=dev)
+        elif w_param is not None:
+            try:
+                with _zero3_gather([w_param], modifier_rank=None):
+                    W0_f = w_param.data.float()
+                    U, S, Vh = torch.linalg.svd(W0_f, full_matrices=False)
+            except Exception as exc:
+                print(f"[LoRA proj] WARNING: SVD failed for '{name}' ({exc}); skipping")
+                continue
+        else:
+            print(f"[LoRA proj] WARNING: no base weight for '{name}'; skipping")
             continue
 
         # Find k: minimum number of top singular vectors explaining sv_pct of total energy.
@@ -418,10 +494,15 @@ def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct
             k = int((energy < sv_pct).sum().item()) + 1
             k = min(k, S.shape[0])
 
+        # Cap k to prevent near-isotropic layers from projecting through almost the
+        # full weight rank, which would be as expensive as unregularised training.
+        if max_k is not None:
+            k = min(k, max_k)
+
         if mode == "column_space":
             U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
             Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
-        else:  # null_space: vectors not captured by the top-k (low energy directions)
+        else:  # null_space
             U_k = U[:, k:]
             Vh_k = Vh[k:, :]
 
@@ -429,6 +510,7 @@ def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct
         buf_vh = f"_proj_Vh_{name.replace('.', '_')}"
         module.register_buffer(buf_u, U_k, persistent=False)
         module.register_buffer(buf_vh, Vh_k, persistent=False)
+        cleanup_info.append((module, buf_u, buf_vh))
 
         for adapter_name in list(module.lora_A.keys()):
             A_param = module.lora_A[adapter_name].weight  # r × d_in
@@ -453,7 +535,11 @@ def register_gradient_projection_hooks(model, mode: str = "column_space", sv_pct
             if B_param.requires_grad:
                 handles.append(B_param.register_hook(_make_B_hook(module, buf_u)))
 
-    print(f"[LoRA proj] Registered {len(handles)} gradient projection hooks (mode={mode}, sv_pct={sv_pct})")
+    # Store cleanup metadata so _GradProjectionPhaseCallback can free buffers.
+    model._lora_proj_cleanup = cleanup_info
+    print(
+        f"[LoRA proj] Registered {len(handles)} gradient projection hooks (mode={mode}, sv_pct={sv_pct}, max_k={max_k})"
+    )
     return handles
 
 
@@ -530,14 +616,29 @@ def load_model(config: dict):
         model.print_trainable_parameters()
 
         lora_init_mode = config.get("lora_init_mode", "default")
-        init_lora_weights(model, mode=lora_init_mode)
+        lora_grad_projection = config.get("lora_grad_projection", False)
 
-        if config.get("lora_grad_projection", False):
+        # Compute SVD once and share between init and hook registration so that
+        # neither function has to recompute it for the same layer.
+        needs_svd = lora_init_mode in ("column_space", "null_space") or lora_grad_projection
+        svd_cache = _compute_svd_cache(model) if needs_svd else {}
+
+        init_lora_weights(model, mode=lora_init_mode, svd_cache=svd_cache)
+
+        if lora_grad_projection:
             lora_proj_space = config.get("lora_proj_space", "column_space")
             lora_proj_sv_pct = config.get("lora_proj_sv_pct", None)
+            # Cap k at 4× lora_r to prevent near-isotropic layers from projecting
+            # through almost the full weight rank.
+            lora_proj_max_k = config.get("lora_proj_max_k", 4 * config.get("lora_r", 8))
             model._lora_proj_hooks = register_gradient_projection_hooks(
-                model, mode=lora_proj_space, sv_pct=lora_proj_sv_pct
+                model,
+                mode=lora_proj_space,
+                sv_pct=lora_proj_sv_pct,
+                max_k=lora_proj_max_k,
+                svd_cache=svd_cache,
             )
+        del svd_cache  # release CPU memory now that init and hooks are set up
 
     if config.get("train_vision_encoder", False):
         unfreeze_vision(model)

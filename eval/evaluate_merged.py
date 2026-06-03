@@ -284,7 +284,8 @@ def main(args, dataset, model, processor, video_folder, accelerator):
     local_start = rank * per_process
     local_end = min(local_start + per_process, total_samples)
 
-    # Save directory encodes the merge algorithm, adapter tags, and eval dataset
+    # Save directory encodes the merge algorithm, adapter tags, and eval dataset.
+    # Seed is already captured in args.result_dir (passed from EVAL_MERGE_JOBS.sh).
     adapter_tags = "_".join(_extract_lora_tag(p) for p in args.lora_path)
     merge_tag = f"{args.combination_type}_{adapter_tags}"
     save_dir = os.path.join(
@@ -294,7 +295,6 @@ def main(args, dataset, model, processor, video_folder, accelerator):
         args.dataset_name,
     )
 
-    # Generation config — greedy decoding for deterministic, reproducible outputs.
     generation_config = dict(
         do_sample=False,
         num_beams=1,
@@ -496,11 +496,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--hf_token", type=str, default=None, help="HuggingFace read token (overrides config hf_read_token)."
     )
+    parser.add_argument("--seed", type=int, default=None, help="Random seed (overrides merge_config.yml).")
     args = parser.parse_args()
 
     config = load_config(args.config) if os.path.isfile(args.config) else {}
-    seed = config.get("seed", 42)
+    seed = args.seed if args.seed is not None else config.get("seed", 42)
     seed_everything(seed)
+    accelerator.print(f"Seed: {seed}")
 
     hf_token = args.hf_token or config.get("hf_read_token") or os.environ.get("HF_TOKEN")
     if hf_token:
@@ -551,7 +553,7 @@ if __name__ == "__main__":
     # the same directory and cleanup_video_dirs from the first job to finish
     # deletes temp files the other job is still reading.
     adapter_tags = "_".join(_extract_lora_tag(p) for p in args.lora_path)
-    merge_tag = f"{args.combination_type}_{args.dataset_name}_{adapter_tags}"
+    merge_tag = f"{args.combination_type}_{args.dataset_name}_{adapter_tags}_seed{seed}"
     video_folder = args.video_folder or config.get("video_folder")
     video_folder = os.path.abspath(os.path.expanduser(os.path.join(video_folder, merge_tag)))
     os.makedirs(video_folder, exist_ok=True)

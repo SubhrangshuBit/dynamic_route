@@ -1,26 +1,24 @@
 #!/bin/bash -l
-# scripts/MAIN.sh — Submit evaluation jobs for all experiment × dataset × checkpoint combinations.
+# scripts/MAIN.sh — Submit training jobs across multiple seeds.
 # Usage: bash scripts/MAIN.sh
-# Each combination is submitted as an independent qsub job.
+# Each seed × dataset combination is an independent qsub job with its own
+# save/log/result directories (isolated via --seed passed to main.py).
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # ── Submission helper ─────────────────────────────────────────────────────────
-# submit <experiment> <dataset> [<checkpoint>]
-#   experiment : "zero_shot" | "experiment_A" | "experiment_B"
-#   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
+# submit <experiment_base> <dataset> <seed>
+#   experiment_base : base name without _SEEDxxx suffix (main.py appends it)
+#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy
+#   seed            : integer seed
 
 submit() {
-    local exp="$1" ds="$2" ckpt="${3:-}"
+    local exp="$1" ds="$2" seed="$3"
 
-    local job_name="TR_${exp}_${ds}"
-    local log_dir="logs/${exp}/${ds}"
-    local result_dir="results/${exp}/${ds}/"
-    local logs_save_dir="save_folder/logs/${exp}/${ds}/"
+    local job_name="TR_${exp}_${ds}_seed${seed}"
+    local log_dir="logs/${exp}/${ds}/seed${seed}"
     mkdir -p "$log_dir"
-
-    local lora_args="--use_lora True"
 
     qsub \
         -N  "$job_name" \
@@ -30,7 +28,7 @@ submit() {
         -pe omp 16 \
         -m  bea \
         -l  gpus=1 \
-        -l  gpu_memory=80G \
+        -l  gpu_memory=48G \
         -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
@@ -65,11 +63,14 @@ accelerate launch \\
   --num_machines 1 \\
   --mixed_precision bf16 \\
   --deepspeed_config_file configs/ds_config.json \\
-  main.py
+  main.py \\
+    --seed ${seed}
 EOF
 
-    echo "Submitted: $job_name"
+    echo "Submitted: $job_name (seed=${seed})"
 }
 
-# == CUSTOM submit JOBS ========================================================
-submit "ALL_LORA_N" "FrontalAtrophy"
+# == Submit across 5 seeds =====================================================
+for seed in 0 1 7 42 123; do
+    submit "test" "test" "$seed"
+done

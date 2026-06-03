@@ -12,20 +12,21 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 #   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
 #   checkpoint : checkpoint-100 | checkpoint-200 | checkpoint-300  (omit for zero-shot)
 submit() {
-    local exp="$1" ds="$2" ckpt="${3:-}"
+    local exp="$1" ds="$2" ckpt="${3:-}" seed="${4:-42}"
 
-    local job_name="EV_${exp}_${ds}${ckpt:+_${ckpt}}"
-    local log_dir="logs/${exp}/${ds}"
-    local result_dir="results/${exp}/${ds}/"
-    local logs_save_dir="save_folder/logs/${exp}/${ds}/"
+    local job_name="EV_${exp}_${ds}${ckpt:+_${ckpt}}_seed${seed}"
+    local log_dir="logs/${exp}/${ds}/seed${seed}/"
+    local result_dir="results/${exp}/${ds}/seed${seed}/"
+    local logs_save_dir="save_folder/logs/${exp}/${ds}/seed${seed}/"
     mkdir -p "$log_dir"
 
     local lora_args="--use_lora False"
     if [ -n "$ckpt" ]; then
         # Task specific
         # lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${ckpt}"
+        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/seed${seed}/${ckpt}"
         # Multi-task
-        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/multitask/${ckpt}"
+        # lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/multitask/seed${seed}/${ckpt}"
     fi
 
     qsub \
@@ -78,6 +79,7 @@ accelerate launch \\
     --video_folder  vllm_cache/${ds}/ \\
     --result_dir    ${result_dir} \\
     --logs_save_dir ${logs_save_dir} \\
+    --seed          ${seed} \\
     ${lora_args}
 EOF
 
@@ -90,21 +92,11 @@ EOF
 # done
 
 # == Checkpoint JOBS ========================================================
-experiment_name="MULTI_TASK"
-submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-440"
-submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-460"
-submit "${experiment_name}" "WhiteMatterHyperintensity" "checkpoint-500"
-
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-140"
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-200"
-# submit "${experiment_name}" "Hemorrhage" "checkpoint-220"
-
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-260"
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-280"
-# submit "${experiment_name}" "TemporalAtrophy" "checkpoint-300"
-
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-200"
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-260"
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-300"
+experiment_name="test"
+submit "${experiment_name}" "test" "checkpoint-" 0
+submit "${experiment_name}" "test" "checkpoint-" 1
+submit "${experiment_name}" "test" "checkpoint-" 7
+submit "${experiment_name}" "test" "checkpoint-" 42
+submit "${experiment_name}" "test" "checkpoint-" 123
 
 

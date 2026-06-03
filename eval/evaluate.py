@@ -496,13 +496,15 @@ if __name__ == "__main__":
     parser.add_argument(
         "--hf_token", type=str, default=None, help="HuggingFace read token (overrides config hf_read_token)."
     )
+    parser.add_argument("--seed", type=int, default=None, help="Random seed (overrides eval_config.yml).")
     args = parser.parse_args()
 
     config = load_config("eval_config.yml") if os.path.isfile("eval_config.yml") else {}
-    seed = config.get("seed", 42)
+    seed = args.seed if args.seed is not None else config.get("seed", 42)
     # Sets PYTHONHASHSEED, CUBLAS_WORKSPACE_CONFIG, cudnn.deterministic, and
     # torch.use_deterministic_algorithms so all ranks run identically.
     seed_everything(seed)
+    accelerator.print(f"Seed: {seed}")
 
     hf_token = args.hf_token or config.get("hf_read_token") or os.environ.get("HF_TOKEN")
     if hf_token:
@@ -546,7 +548,7 @@ if __name__ == "__main__":
         lora_suffix = os.path.join(args.model_name.split("/")[-1] + "_lora=True", lora_name.replace("-", "_"))
     else:
         lora_suffix = args.model_name.split("/")[-1] + "_lora=False"
-    video_folder = os.path.abspath(os.path.expanduser(os.path.join(video_folder, lora_suffix)))
+    video_folder = os.path.abspath(os.path.expanduser(os.path.join(video_folder, lora_suffix, f"seed{seed}")))
     os.makedirs(video_folder, exist_ok=True)
     args.video_folder = video_folder
 

@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: "FrontalAtrophy" # Use multitask for all
-experiment_name: 'ALL_LORA_N'
+dataset_name: "test" # Use multitask for all
+experiment_name: "test"
 
 # =============================================================================
 # Model
@@ -47,14 +47,14 @@ lora_alpha_pattern:
 #   "random" – randomly sample lora_top_k modules without replacement.
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
-lora_top_k_algo: "all" # "all"
+lora_top_k_algo: "all" # all top-grads
 lora_top_k: null
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "null_space"            # omit or "default" for standard PEFT init
-lora_proj_space: null      # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_proj_sv_pct: 0.80                # fraction of singular value energy explained by top-k vectors (null = all)
-lora_grad_projection: false           # omit or false to skip projection hooks
-lora_grad_projection_steps: 150     # null = always project; N = project for first N steps, then standard GD
+lora_init_mode: "default"            # omit or "default" for standard PEFT init
+lora_grad_projection: false          # omit or false to skip projection hooks
+lora_proj_sv_pct: null               # fraction of singular value energy explained by top-k vectors (null = all)
+lora_proj_space: null                # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_grad_projection_steps: null     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -102,10 +102,6 @@ multitask_tasks:
   - "TemporalAtrophy"
   - "FrontalAtrophy"
 
-# K-Fold cross validation
-use_kfold: False
-n_splits: 3
-
 # =============================================================================
 # MRI Configuration
 # =============================================================================
@@ -128,16 +124,16 @@ focal_gamma: 2.0
 
 train_batch_size: 1
 train_max_len: 16384
-num_training_epoch: 5
+num_training_epoch: 3
 dataloader_num_workers: 6
 attn_implementation: "flash_attention_2"
 
 # Optimizer
 optim: "adamw_torch"
-learning_rate: 0.00001
+learning_rate: 0.00005
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.05
-weight_decay: 0.15
+weight_decay: 0.05
 max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
@@ -159,7 +155,7 @@ save_total_limit: 3
 save_only_model: False
 logging_steps: 1
 log_save_platform: "wandb"
-wandb_project: "dynamic_route"
+wandb_project: "GRAM"
 wandb_run_name: "${dataset_name}_${experiment_name}"
 
 # Resume from checkpoint (uncomment to use)
@@ -168,9 +164,9 @@ wandb_run_name: "${dataset_name}_${experiment_name}"
 # =============================================================================
 # Paths  (${dataset_name} is substituted automatically)
 # =============================================================================
-save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/"
-logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/"
-result_dir:      "results/${experiment_name}/${dataset_name}/"
+save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/seed${seed}/"
+logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/seed${seed}/"
+result_dir:      "results/${experiment_name}/${dataset_name}/seed${seed}/"
 video_folder:    "vllm_cache/${dataset_name}/"
 
 # =============================================================================

@@ -282,6 +282,17 @@ class _GradProjectionPhaseCallback(TrainerCallback):
         for h in self._handles:
             h.remove()
         self._handles.clear()
+
+        # Free the SVD projection buffers that were registered on each LoRA
+        # module.  Without this they stay in GPU memory for the rest of training.
+        model = kwargs.get("model")
+        if model is not None:
+            for module, buf_u, buf_vh in getattr(model, "_lora_proj_cleanup", []):
+                for buf_name in (buf_u, buf_vh):
+                    module._buffers.pop(buf_name, None)
+                    module._non_persistent_buffers_set.discard(buf_name)
+            model._lora_proj_cleanup = []
+
         self._removed = True
         if not args.local_rank or args.local_rank in (-1, 0):
             print(
@@ -673,9 +684,7 @@ def trainer_loader(
         # keep the most-recent N, which is the wrong ordering criterion.
         eval_strategy="steps" if has_eval else "no",
         # Align eval cadence with save cadence so every saved checkpoint has a
-        # corresponding eval metric.  With eval_steps < save_steps the best eval
-        # could fall between two saves, making load_best_model_at_end unable to
-        # restore it (no checkpoint exists at that step).
+        # corresponding eval metric.
         eval_steps=config.get("save_steps", 100) if has_eval else None,
         load_best_model_at_end=has_eval,
         # Prefer balanced_accuracy (catches majority-class collapse) when path_labels
