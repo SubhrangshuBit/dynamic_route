@@ -140,16 +140,29 @@ EXPERIMENT_GROUPS = [
     #         # 999: {"ckpts": {"Hemorrhage": 140, "TemporalAtrophy": 400, "FrontalAtrophy": 300}},
     #     },
     # },
+    # {
+    #     "group": "GRAM_K5",
+    #     "lora_location": "Top-K (max=5+min=5)",
+    #     "grad_desc": "Projected (Column space)",
+    #     "seeds": {
+    #         0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
+    #         1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
+    #         7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
+    #         42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
+    #         123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
+    #         # 999: {"ckpts": {"Hemorrhage": 140, "TemporalAtrophy": 400, "FrontalAtrophy": 300}},
+    #     },
+    # },
     {
-        "group": "GRAM_K5",
+        "group": "GRAM_K10",
         "lora_location": "Top-K (max=5+min=5)",
         "grad_desc": "Projected (Column space)",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
-            1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
-            7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
-            42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
-            123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
+            0: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 260, "FrontalAtrophy": 300}},
+            1: {"ckpts": {"Hemorrhage": 260, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
+            7: {"ckpts": {"Hemorrhage": 420, "TemporalAtrophy": 500, "FrontalAtrophy": 240}},
+            42: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 200, "FrontalAtrophy": 300}},
+            123: {"ckpts": {"Hemorrhage": 520, "TemporalAtrophy": 560, "FrontalAtrophy": 300}},
             # 999: {"ckpts": {"Hemorrhage": 140, "TemporalAtrophy": 400, "FrontalAtrophy": 300}},
         },
     },
@@ -182,7 +195,7 @@ def merged_path(group, seed, ds, algo_short, ckpts):
         RESULTS_DIR
         / group
         / "merged"
-        / "density0.2_wt1.0"
+        # / "density1.0_wt1.0"
         / f"seed{seed}"
         / f"{MODEL_STEM}_merged"
         / tag

@@ -36,6 +36,10 @@ EXPERIMENTS = {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
+    "GRAM_K10": {
+        "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
+        "seeds": [0, 1, 7, 42, 123],
+    },
 }
 
 # ── Checkpoint scanning ────────────────────────────────────────────────────────
