@@ -205,7 +205,7 @@ class MRIVideoDataset(Dataset):
 # =============================================================================
 
 
-def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_counts=None):
+def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_counts=None, t=1):
     """Compute inverse-frequency class weights from dataset labels."""
     clean_labels = [ans if ans in answer_options else answer_options[0] for ans in labels]
     counts = (
@@ -213,11 +213,11 @@ def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_co
     )
     total = sum(counts.values()) or len(clean_labels)
     n_cls = len(answer_options)
+    class_weights = {opt: (total / (n_cls * max(counts.get(opt, 1), 1))) ** t for opt in answer_options}
     print("=== Class distribution ===")
     for opt in answer_options:
-        print(f"  {opt}: {counts.get(opt, 0):>5}  weight={total / (n_cls * max(counts.get(opt, 1), 1)):.3f}")
+        print(f"  {opt}: {counts.get(opt, 0):>5}  weight={class_weights[opt]:.3f}")
     print("=" * 26)
-    class_weights = {opt: total / (n_cls * max(counts.get(opt, 1), 1)) for opt in answer_options}
     return class_weights, [class_weights[lbl] for lbl in clean_labels]
 
 

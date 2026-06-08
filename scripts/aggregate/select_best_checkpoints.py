@@ -32,7 +32,7 @@ EXPERIMENTS = {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
-    "experiment_E_PGDSteps_K5": {
+    "GRAM_K5": {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },

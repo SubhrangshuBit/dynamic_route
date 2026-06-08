@@ -1,40 +1,23 @@
 #!/bin/bash
 # Usage: bash scripts/EVAL_MERGE_JOBS.sh
-# experiment × merge-algorithm × dataset combinations.
-# scripts/EVAL_MERGE_JOBS.sh — Submit merge-evaluation jobs for all
-#
-# Each job merges the per-experiment LoRA adapters inline (via evaluate_merged.py)
-# using the specified combination algorithm, then evaluates on one test dataset.
-# Adapters and checkpoints are defined per-experiment in the arrays below.
-#
-# Merge algorithms: linear | dare_ties | ties
+# Submits merge-evaluation jobs for all (experiment × seed × algorithm × dataset).
+# Each job merges the three per-seed LoRA adapters inline (via evaluate_merged.py),
+# then evaluates on one test dataset.
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-# ── Per-experiment adapter paths ──────────────────────────────────────────────
-# Edit checkpoint numbers to match your saved checkpoints.
-experiment_E_PGDSteps_PATHS=(
-    "save_folder/checkpoints/experiment_E_PGDSteps/Hemorrhage/checkpoint-140"
-    "save_folder/checkpoints/experiment_E_PGDSteps/TemporalAtrophy/checkpoint-400"
-    "save_folder/checkpoints/experiment_E_PGDSteps/FrontalAtrophy/checkpoint-300"
-)
-
 # ── Submission helper ─────────────────────────────────────────────────────────
-# submit_merge <experiment> <combination_type> <eval_dataset> <lora_path...>
-#   experiment       : experiment_A | experiment_B
-#   combination_type : linear | dare_ties | ties
-#   eval_dataset     : Hemorrhage | TemporalAtrophy | FrontalAtrophy
-#   lora_path...     : one or more adapter paths to merge (remaining args)
+# submit_merge <exp> <algo> <eval_ds> <seed> <lora_path1> <lora_path2> <lora_path3>
 submit_merge() {
-    local exp="$1" algo="$2" eval_ds="$3"
-    shift 3
-    local lora_paths_str="$*"   # space-separated; baked into the job script
+    local exp="$1" algo="$2" eval_ds="$3" seed="$4"
+    shift 4
+    local lora_paths_str="$*"
 
-    local job_name="eval_merge_${exp}_${algo}_${eval_ds}"
-    local log_dir="logs/${exp}/merged/${eval_ds}/"
-    local result_dir="results/${exp}/merged/"
-    local logs_save_dir="save_folder/logs/${exp}/merged/"
+    local job_name="EM_${exp}_${algo}_${eval_ds}_seed${seed}"
+    local log_dir="logs/${exp}/merged/${eval_ds}"
+    local result_dir="results/${exp}/merged/seed${seed}/"
+    local logs_save_dir="save_folder/logs/${exp}/merged/seed${seed}/"
     mkdir -p "$log_dir"
 
     qsub \
@@ -46,7 +29,7 @@ submit_merge() {
         -m  bea \
         -l  gpus=1 \
         -l  gpu_memory=48G \
-        -l  h_rt=3:00:00 \
+        -l  h_rt=2:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
@@ -88,20 +71,98 @@ accelerate launch \\
     --combination_type  ${algo} \\
     --dataset_name      ${eval_ds} \\
     --dataset_path      dataset/naccqa/${eval_ds}/NACC_DATA_test.json \\
+    --video_folder      vllm_cache/${eval_ds}/ \\
     --result_dir        ${result_dir} \\
     --logs_save_dir     ${logs_save_dir} \\
+    --seed              ${seed} \\
     --lora_path         ${lora_paths_str}
 EOF
 
     echo "Submitted: $job_name"
 }
 
+# ── Adapter paths per experiment × seed ──────────────────────────────────────
+# Each array: (Hemorrhage_ckpt  TemporalAtrophy_ckpt  FrontalAtrophy_ckpt)
+# TODO: fill in FrontalAtrophy checkpoint numbers once training is complete.
+
+# experiment_E_PGDSteps
+EXP_E="GRAM_K5"
+EXP_E_seed0=(
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed0/checkpoint-340"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed0/checkpoint-440"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed0/checkpoint-320"
+)
+EXP_E_seed1=(
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed1/checkpoint-340"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed1/checkpoint-460"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed1/checkpoint-400"
+)
+EXP_E_seed7=(
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed7/checkpoint-440"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed7/checkpoint-500"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed7/checkpoint-380"
+)
+EXP_E_seed42=(
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed42/checkpoint-180"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed42/checkpoint-340"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed42/checkpoint-300"
+)
+EXP_E_seed123=(
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed123/checkpoint-200"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed123/checkpoint-220"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed123/checkpoint-360"
+)
+
+# ALL_LORA
+ALL="ALL_LORA"
+ALL_seed0=(
+    "save_folder/checkpoints/${ALL}/Hemorrhage/seed0/checkpoint-380"
+    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed0/checkpoint-400"
+    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed0/checkpoint-380"
+)
+ALL_seed1=(
+    "save_folder/checkpoints/${ALL}/Hemorrhage/seed1/checkpoint-280"
+    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed1/checkpoint-540"
+    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed1/checkpoint-280"
+)
+ALL_seed7=(
+    "save_folder/checkpoints/${ALL}/Hemorrhage/seed7/checkpoint-240"
+    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed7/checkpoint-540"
+    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed7/checkpoint-380"
+)
+ALL_seed42=(
+    "save_folder/checkpoints/${ALL}/Hemorrhage/seed42/checkpoint-280"
+    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed42/checkpoint-180"
+    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed42/checkpoint-300"
+)
+ALL_seed123=(
+    "save_folder/checkpoints/${ALL}/Hemorrhage/seed123/checkpoint-220"
+    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed123/checkpoint-560"
+    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed123/checkpoint-360"
+)
+
 # ── Submit jobs ───────────────────────────────────────────────────────────────
 DATASETS=(WhiteMatterHyperintensity) # Hemorrhage TemporalAtrophy FrontalAtrophy
-ALGORITHMS=(linear)
+ALGORITHMS=(linear ties)
 
+# experiment_E_PGDSteps
+# for algo in "${ALGORITHMS[@]}"; do
+#     for ds in "${DATASETS[@]}"; do
+#         submit_merge "${EXP_E}" "$algo" "$ds" 0   "${EXP_E_seed0[@]}"
+#         submit_merge "${EXP_E}" "$algo" "$ds" 1   "${EXP_E_seed1[@]}"
+#         submit_merge "${EXP_E}" "$algo" "$ds" 7   "${EXP_E_seed7[@]}"
+#         submit_merge "${EXP_E}" "$algo" "$ds" 42  "${EXP_E_seed42[@]}"
+#         submit_merge "${EXP_E}" "$algo" "$ds" 123 "${EXP_E_seed123[@]}"
+#     done
+# done
+
+# ALL_LORA
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
-        submit_merge "experiment_E_PGDSteps" "$algo" "$ds" "${experiment_E_PGDSteps_PATHS[@]}"
+        submit_merge "${ALL}" "$algo" "$ds" 0   "${ALL_seed0[@]}"
+        submit_merge "${ALL}" "$algo" "$ds" 1   "${ALL_seed1[@]}"
+        submit_merge "${ALL}" "$algo" "$ds" 7   "${ALL_seed7[@]}"
+        submit_merge "${ALL}" "$algo" "$ds" 42  "${ALL_seed42[@]}"
+        submit_merge "${ALL}" "$algo" "$ds" 123 "${ALL_seed123[@]}"
     done
 done

@@ -42,7 +42,7 @@ temporal_merge_size: 2   # Frame count must be divisible by this
 # =============================================================================
 # Evaluation
 # =============================================================================
-# Precision (bf16 recommended for Ampere+ GPUs)
+# Precision (bf16 recommended)
 fp16: False
 bf16: True
 

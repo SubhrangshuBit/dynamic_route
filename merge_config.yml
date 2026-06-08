@@ -2,7 +2,7 @@
 # =============================================================================
 seed: 42
 dataset_name: 'WhiteMatterHyperintensity'
-experiment_name: 'experiment_E_PGDSteps'
+experiment_name: 'GRAM_K5'
 
 # =============================================================================
 # Model
@@ -15,13 +15,13 @@ model_id: "Qwen/Qwen3.5-4B"
 use_lora: True
 
 lora_path: [
-  'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-300',
-  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-800',
-  'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/checkpoint-300',
+  'save_folder/checkpoints/${experiment_name}/Hemorrhage/seed42/checkpoint-???',
+  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/seed42/checkpoint-???',
+  'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/seed42/checkpoint-???',
 ]
 
-# Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
-lora_merge_density: 0.2
+# Optional: merge multiple LoRA adapters (LINEAR / TIES / DARE-TIES)
+lora_merge_density: 1.0
 lora_merge_weights: [1.0, 1.0, 1.0]
 lora_merge_combination_type: "ties"
 
@@ -85,7 +85,7 @@ max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
 
-# Precision (bf16 recommended for Ampere+ GPUs)
+# Precision (bf16 recommended)
 fp16: False
 bf16: True
 

@@ -39,9 +39,9 @@ import pandas as pd
 # ─────────────────────────────────────────────────────────────────────────────
 RESULTS_DIR = Path("results")
 ADAPTER_DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # training tasks (used for merge tag)
-DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # eval datasets # , "WhiteMatterHyperintensity"
+DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # eval datasets # ,
 MODEL_STEM = "Qwen3.5-4B"
-DEFAULT_OUT = Path("../../results/Test_summary.xlsx")
+DEFAULT_OUT = Path("results/Test_summary.xlsx")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Experiment configuration
@@ -104,7 +104,7 @@ EXPERIMENT_GROUPS = [
     {
         "group": "ALL_LORA",
         "lora_location": "All layers of Vision & Lang",
-        "grad_desc": "SGD",
+        "grad_desc": "GD",
         "seeds": {
             0: {"ckpts": {"Hemorrhage": 380, "TemporalAtrophy": 400, "FrontalAtrophy": 380}},
             1: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 540, "FrontalAtrophy": 280}},
@@ -115,15 +115,41 @@ EXPERIMENT_GROUPS = [
         },
     },
     {
-        "group": "experiment_E_PGDSteps",
+        "group": "Linear_LoRA",
+        "lora_location": "All layers of Vision & Lang",
+        "grad_desc": "GD",
+        "seeds": {
+            0: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 340, "FrontalAtrophy": 140}},
+            1: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 280, "FrontalAtrophy": 240}},
+            7: {"ckpts": {"Hemorrhage": 420, "TemporalAtrophy": 500, "FrontalAtrophy": 120}},
+            42: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 340, "FrontalAtrophy": 100}},
+            123: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 180}},
+            # 999: {"ckpts": {"Hemorrhage": 300, "TemporalAtrophy": 260, "FrontalAtrophy": 300}},
+        },
+    },
+    # {
+    #     "group": "experiment_E_PGDSteps",
+    #     "lora_location": "Top-K (max=5+min=5)",
+    #     "grad_desc": "Projected (Column space)",
+    #     "seeds": {
+    #         0: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 480, "FrontalAtrophy": 320}},
+    #         1: {"ckpts": {"Hemorrhage": 260, "TemporalAtrophy": 220, "FrontalAtrophy": 280}},
+    #         7: {"ckpts": {"Hemorrhage": 460, "TemporalAtrophy": 340, "FrontalAtrophy": 280}},
+    #         42: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 540, "FrontalAtrophy": 320}},
+    #         123: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 400, "FrontalAtrophy": 260}},
+    #         # 999: {"ckpts": {"Hemorrhage": 140, "TemporalAtrophy": 400, "FrontalAtrophy": 300}},
+    #     },
+    # },
+    {
+        "group": "GRAM_K5",
         "lora_location": "Top-K (max=5+min=5)",
         "grad_desc": "Projected (Column space)",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 480, "FrontalAtrophy": 320}},
-            1: {"ckpts": {"Hemorrhage": 260, "TemporalAtrophy": 220, "FrontalAtrophy": 280}},
-            7: {"ckpts": {"Hemorrhage": 460, "TemporalAtrophy": 340, "FrontalAtrophy": 280}},
-            42: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 540, "FrontalAtrophy": 320}},
-            123: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 400, "FrontalAtrophy": 260}},
+            0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
+            1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
+            7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
+            42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
+            123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
             # 999: {"ckpts": {"Hemorrhage": 140, "TemporalAtrophy": 400, "FrontalAtrophy": 300}},
         },
     },
@@ -156,7 +182,7 @@ def merged_path(group, seed, ds, algo_short, ckpts):
         RESULTS_DIR
         / group
         / "merged"
-        # / "density0.3_wt1.0"
+        / "density0.2_wt1.0"
         / f"seed{seed}"
         / f"{MODEL_STEM}_merged"
         / tag

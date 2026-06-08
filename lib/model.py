@@ -597,7 +597,7 @@ def reproject_lora_parameters(model) -> None:
                     U = U_k.to(device=B_param.device, dtype=torch.float32)
                     # Associativity chosen to avoid materialising d×d projectors.
                     A_proj = (A_param.data.float() @ Vh.T) @ Vh  # rows → span(Vh_k)
-                    B_proj = U @ (U.T @ B_param.data.float())     # cols → span(U_k)
+                    B_proj = U @ (U.T @ B_param.data.float())  # cols → span(U_k)
                     A_param.copy_(A_proj.to(A_param.dtype))
                     B_param.copy_(B_proj.to(B_param.dtype))
 
