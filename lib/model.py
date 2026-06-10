@@ -115,8 +115,11 @@ def _select_top_k_modules(
                      ``"random"``    - draw *top_k* modules without replacement,
                                        using a fixed seed for reproducibility.
                      ``"top-grads"`` - keep modules whose layer index ranks in the
-                                       top-k by grad_ratio (value / Normal baseline)
-                                       for the given disease, loaded from *attr_path*.
+                                       top-k/bottom-k by a conflict-aware score,
+                                       grad_ratio · (2 − cos_sim), where grad_ratio
+                                       = value / (value + Normal baseline) and
+                                       cos_sim is the disease-vs-Normal gradient
+                                       cosine for that layer, loaded from *attr_path*.
         seed:      Random seed for ``"random"`` algo.
         attr_path: Path to ``attr_results.pt`` (required for ``"top-grads"``).
         disease:   Disease label to select layers for (required for ``"top-grads"``).
@@ -149,7 +152,7 @@ def _select_top_k_modules(
 
         data = torch.load(attr_path, map_location="cpu", weights_only=False)
 
-        def _top_k_indices(grad_dict, k):
+        def _top_k_indices(grad_dict, cos_dict, k):
             rows = [
                 {"disease": d, "layer": l, "value": v} for d, layers in grad_dict.items() for l, v in layers.items()
             ]
@@ -157,14 +160,28 @@ def _select_top_k_modules(
             normal = df[df.disease == "Normal"].set_index("layer")["value"]
             normal_values = df["layer"].map(normal)
             df["grad_ratio"] = df["value"] / (df["value"] + normal_values)
+            # Per-layer cosine similarity between the disease-class gradient and the
+            # Normal-class gradient (see compute_attr._cosine_vs_normal).  Missing
+            # entries default to 1.0 (perfectly aligned) so the weight below is a
+            # no-op (×1) and old attr files without cosine reduce to plain grad_ratio.
+            df["cos_sim"] = df.apply(
+                lambda r: cos_dict.get(r["disease"], {}).get(r["layer"], 1.0), axis=1
+            )
+            # Conflict-aware score: weight grad_ratio by (2 − cos_sim), which uses
+            # both the sign and magnitude of the cosine.  Aligned/entangled layers
+            # (cos → +1) keep weight ≈ 1, while layers whose disease gradient
+            # conflicts with Normal (cos → −1) are up-weighted toward ×3, so the
+            # selection relatively favours the less-entangled (more discriminative)
+            # layers and params.
+            df["score"] = df["grad_ratio"] * (2.0 - df["cos_sim"])
             # NOTE: Returns the set of top-k (K=1,2,...N)
-            # Setting K automatically chooses max=5 and min=5 gradient ratio layers
+            # Setting K automatically chooses max=k and min=k conflict-aware-score layers
             return set(
-                df[df.disease == disease].sort_values("grad_ratio", ascending=False).head(k)["layer"].tolist()
-            ) | set(df[df.disease == disease].sort_values("grad_ratio", ascending=False).tail(k)["layer"].tolist())
+                df[df.disease == disease].sort_values("score", ascending=False).head(k)["layer"].tolist()
+            ) | set(df[df.disease == disease].sort_values("score", ascending=False).tail(k)["layer"].tolist())
 
-        vis_top = _top_k_indices(data["visual_gradients"], top_k)
-        lang_top = _top_k_indices(data["lang_gradients"], top_k)
+        vis_top = _top_k_indices(data["visual_gradients"], data.get("visual_grad_cosine", {}), top_k)
+        lang_top = _top_k_indices(data["lang_gradients"], data.get("lang_grad_cosine", {}), top_k)
         selected = []
         for mod in modules:
             m = re.search(r"visual\.blocks\.(\d+)\.", mod)
@@ -556,29 +573,55 @@ def register_gradient_projection_hooks(
     return handles
 
 
-def reproject_lora_parameters(model) -> None:
+def snapshot_lora_parameters(model) -> dict:
     """
-    Re-project lora_A rows / lora_B columns back onto the frozen W_0 SVD subspaces.
+    Clone the current lora_A / lora_B weights so the *optimizer update* can be
+    projected after the step (see ``project_lora_update``).
 
-    The backward hooks in register_gradient_projection_hooks only project the
-    *gradient*.  Under an adaptive optimizer (AdamW) the per-coordinate second-
-    moment preconditioning, and decoupled weight decay, are diagonal operations
-    that do not commute with the (dense, non-axis-aligned) subspace projector, so
-    the realised parameter step leaves the intended subspace.  The off-subspace
-    drift then accumulates in the parameters over training and ΔW = B·A is no
-    longer confined — i.e. the hooks alone only enforce projected GD under plain
-    SGD, not AdamW.
-
-    Calling this once after every optimizer step re-projects the parameters
-    themselves (A's rows onto span(Vh_k), B's columns onto span(U_k)), restoring
-    exact subspace confinement (true projected GD) regardless of optimizer.
-
-    Uses the U_k / Vh_k buffers registered on each LoRA module, tracked via
-    model._lora_proj_cleanup.  No-op once the projection phase has ended and the
-    buffers have been freed.
+    Must be called immediately before ``optimizer.step()`` so the returned tensors
+    are θ_old.  Returns a ``{id(param): cloned_tensor}`` map.  No-op (returns ``{}``)
+    once the projection phase has ended and the SVD buffers have been freed.
     """
     cleanup = getattr(model, "_lora_proj_cleanup", None)
     if not cleanup:
+        return {}
+
+    snapshot: dict = {}
+    for module, _buf_u, _buf_vh in cleanup:
+        for adapter_name in list(module.lora_A.keys()):
+            A_param = module.lora_A[adapter_name].weight
+            B_param = module.lora_B[adapter_name].weight
+            snapshot[id(A_param)] = A_param.data.detach().clone()
+            snapshot[id(B_param)] = B_param.data.detach().clone()
+    return snapshot
+
+
+def project_lora_update(model, snapshot: dict) -> None:
+    """
+    Projected gradient descent applied to the *update step* (true PGD under AdamW).
+
+    The backward hooks in register_gradient_projection_hooks project the raw
+    *gradient* onto the frozen-W_0 SVD subspace.  Under an adaptive optimizer
+    (AdamW) the per-coordinate second-moment preconditioning and decoupled weight
+    decay are diagonal operations that do not commute with the (dense,
+    non-axis-aligned) subspace projector, so the *realised* parameter step leaves
+    the intended subspace even though the gradient was projected — the hooks alone
+    only enforce projected GD under plain SGD.
+
+    Rather than correcting this after the fact by re-projecting the absolute
+    parameters, this folds the projection into the descent step itself: given
+    θ_old (from ``snapshot_lora_parameters``) and the optimizer-updated θ_new, it
+    recovers the realised update Δ = θ_new − θ_old, projects Δ onto the subspace
+    (A's rows → span(Vh_k), B's columns → span(U_k)), and re-applies only the
+    projected step θ = θ_old + P(Δ).  Because θ_old already lies in the subspace
+    and P is linear, θ_old + P(Δ) stays in the subspace exactly, for any optimizer.
+
+    Call once immediately after ``optimizer.step()``.  Uses the U_k / Vh_k buffers
+    registered on each LoRA module, tracked via model._lora_proj_cleanup.  No-op
+    once the projection phase has ended and the buffers have been freed.
+    """
+    cleanup = getattr(model, "_lora_proj_cleanup", None)
+    if not cleanup or not snapshot:
         return
 
     for module, buf_u, buf_vh in cleanup:
@@ -589,17 +632,24 @@ def reproject_lora_parameters(model) -> None:
         for adapter_name in list(module.lora_A.keys()):
             A_param = module.lora_A[adapter_name].weight  # r × d_in
             B_param = module.lora_B[adapter_name].weight  # d_out × r
+            A_old = snapshot.get(id(A_param))
+            B_old = snapshot.get(id(B_param))
+            if A_old is None or B_old is None:
+                continue
             with _zero3_gather([A_param, B_param], modifier_rank=0):
                 with torch.no_grad():
                     # Compute in float32 (SVD buffers are float32) for stability,
                     # then cast back to the parameter dtype (typically bf16).
                     Vh = Vh_k.to(device=A_param.device, dtype=torch.float32)
                     U = U_k.to(device=B_param.device, dtype=torch.float32)
-                    # Associativity chosen to avoid materialising d×d projectors.
-                    A_proj = (A_param.data.float() @ Vh.T) @ Vh  # rows → span(Vh_k)
-                    B_proj = U @ (U.T @ B_param.data.float())  # cols → span(U_k)
-                    A_param.copy_(A_proj.to(A_param.dtype))
-                    B_param.copy_(B_proj.to(B_param.dtype))
+                    # Realised optimizer update Δ = θ_new − θ_old.
+                    dA = A_param.data.float() - A_old.float()
+                    dB = B_param.data.float() - B_old.float()
+                    # Project the step (associativity avoids d×d projectors).
+                    dA_proj = (dA @ Vh.T) @ Vh  # rows → span(Vh_k)
+                    dB_proj = U @ (U.T @ dB)  # cols → span(U_k)
+                    A_param.copy_((A_old.float() + dA_proj).to(A_param.dtype))
+                    B_param.copy_((B_old.float() + dB_proj).to(B_param.dtype))
 
 
 # =============================================================================
@@ -747,6 +797,7 @@ if __name__ == "__main__":
     print("--- _select_top_k_modules: algo=top-grads (temp attr file) ---")
     # Minimal attr_results-like payload: Normal baseline + Hemorrhage so that
     # head(top_k) ∩ tail(top_k) is non-empty for top_k=2 with three layers.
+    # *_grad_cosine exercises the conflict-aware weighting grad_ratio·(2−cos_sim).
     _attr = {
         "visual_gradients": {
             "Normal": {0: 1.0, 1: 1.0, 2: 1.0},
@@ -755,6 +806,14 @@ if __name__ == "__main__":
         "lang_gradients": {
             "Normal": {0: 1.0, 1: 1.0, 2: 1.0},
             "Hemorrhage": {0: 4.0, 1: 2.0, 2: 1.0},
+        },
+        "visual_grad_cosine": {
+            "Normal": {0: 1.0, 1: 1.0, 2: 1.0},
+            "Hemorrhage": {0: 0.9, 1: -0.5, 2: 0.0},
+        },
+        "lang_grad_cosine": {
+            "Normal": {0: 1.0, 1: 1.0, 2: 1.0},
+            "Hemorrhage": {0: 0.9, 1: -0.5, 2: 0.0},
         },
     }
     with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as _tf:

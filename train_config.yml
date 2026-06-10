@@ -43,19 +43,28 @@ lora_alpha_pattern:
 
 # Top-k layer selection for LoRA adapters
 # lora_top_k_algo: algorithm to choose which layers receive adapters.
-#   "all"    – apply LoRA to every resolved target module (default).
-#   "random" – randomly sample lora_top_k modules without replacement.
-#   "top-k"  – Choose the Top-K (max+min) lora_top_k modules without replacement.
+#   "all"       – apply LoRA to every resolved target module (default).
+#   "random"    – randomly sample lora_top_k modules without replacement.
+#   "top-grads" – keep the max-k and min-k layers by the conflict-aware score
+#                 grad_ratio·(2−cos_sim), where grad_ratio = value/(value+Normal)
+#                 and cos_sim is the disease-vs-Normal gradient cosine for that
+#                 layer (from attr_results.pt).  Layers whose gradient conflicts
+#                 with Normal (cos→−1) are up-weighted toward ×3, favouring the
+#                 less-entangled / more discriminative layers and params.
 # lora_top_k: number of modules to keep; ignored when algo is "all".
 #   Omit (or set to null) to keep all modules regardless of algo.
-lora_top_k_algo: "all" # all top-grads
-lora_top_k: null
+lora_top_k_algo: "top-grads" # all top-grads
+lora_top_k: 5
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"            # omit or "default" for standard PEFT init
-lora_grad_projection: false          # omit or false to skip projection hooks
-lora_proj_sv_pct: null               # fraction of singular value energy explained by top-k vectors (null = all)
-lora_proj_space: null                # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_grad_projection_steps: null     # null = always project; N = project for first N steps, then standard GD
+lora_init_mode: "column_space"            # omit or "default" for standard PEFT init
+# Projected gradient descent for the LoRA adapters.  Backward hooks project the
+# raw gradient onto the frozen-W0 SVD subspace, and the realised AdamW update
+# Δ=θ_new−θ_old is projected onto the same subspace each step (true PGD: the
+# projection acts on the descent step, not on the absolute parameters).
+lora_grad_projection: true          # omit or false to skip projection hooks
+lora_proj_sv_pct: 0.90               # fraction of singular value energy explained by top-k vectors (null = all)
+lora_proj_space: "column_space"                # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).

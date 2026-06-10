@@ -11,16 +11,13 @@ import shutil
 import tempfile
 from collections import Counter
 
-import torch.nn.functional as F
-
-from cv2 import remap
-import numpy as np
 import torch
+import torch.nn.functional as F
+from transformers.integrations import WandbCallback
 from torch.utils.data import Dataset, WeightedRandomSampler
 from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
-from transformers.integrations import WandbCallback
 
-from lib.model import load_model, reproject_lora_parameters
+from lib.model import snapshot_lora_parameters, project_lora_update
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 from utils.io import (
     get_assistant_marker_variants,
@@ -265,16 +262,19 @@ class _GradProjectionPhaseCallback(TrainerCallback):
     """
     Drive projected gradient descent for the LoRA adapters.
 
-    While in the projected phase, after every optimizer step the hooks have
-    projected lora_A/lora_B *gradients* onto the row/column space of the frozen
-    base weight W_0; this callback additionally re-projects the *parameters*
-    themselves (reproject_lora_parameters). The gradient hooks alone only enforce
-    confinement under plain SGD — AdamW's per-coordinate preconditioning and
-    decoupled weight decay move the realised step off the subspace, so the
-    parameter re-projection is what makes confinement exact under AdamW.
+    While in the projected phase the backward hooks project lora_A/lora_B
+    *gradients* onto the row/column space of the frozen base weight W_0, and this
+    callback folds the projection into the descent *step* itself: it snapshots the
+    LoRA weights just before ``optimizer.step()`` (on_pre_optimizer_step), then
+    projects the realised optimizer update Δ = θ_new − θ_old onto the SVD subspace
+    and re-applies only the projected step (on_optimizer_step, project_lora_update).
+    Projecting the step — rather than re-projecting the absolute parameters after
+    the fact — keeps ΔW = B·A confined exactly under AdamW's per-coordinate
+    preconditioning and decoupled weight decay (the gradient hooks alone only
+    enforce confinement under plain SGD).
 
     `proj_steps` controls the phase length:
-      - None: project (and re-project) for the entire run.
+      - None: project for the entire run.
       - N:    project for the first N steps, then remove the hooks, free the SVD
               buffers, and continue with standard (unprojected) GD.
     """
@@ -283,39 +283,51 @@ class _GradProjectionPhaseCallback(TrainerCallback):
         self._handles = hook_handles
         self._proj_steps = proj_steps  # None = project for the whole run
         self._removed = False
+        self._snapshot: dict = {}
 
-    def on_step_end(self, args, state, control, **kwargs):
+    def on_pre_optimizer_step(self, args, state, control, **kwargs):
+        # Snapshot θ_old before the optimizer mutates the LoRA weights so the
+        # realised update can be projected in on_optimizer_step (true PGD).
         if self._removed:
             return
-
         model = kwargs.get("model")
+        if model is not None:
+            self._snapshot = snapshot_lora_parameters(model)
 
+    def on_optimizer_step(self, args, state, control, **kwargs):
+        # Project the realised optimizer update Δ = θ_new − θ_old onto the SVD
+        # subspace and re-apply only the projected step.
+        if self._removed:
+            return
+        model = kwargs.get("model")
+        if model is not None and self._snapshot:
+            project_lora_update(model, self._snapshot)
+        self._snapshot = {}
+
+    def on_step_end(self, args, state, control, **kwargs):
         # End of the projected phase: remove hooks, free buffers, switch to GD.
-        if self._proj_steps is not None and state.global_step >= self._proj_steps:
-            for h in self._handles:
-                h.remove()
-            self._handles.clear()
-
-            # Free the SVD projection buffers that were registered on each LoRA
-            # module.  Without this they stay in GPU memory for the rest of training.
-            if model is not None:
-                for module, buf_u, buf_vh in getattr(model, "_lora_proj_cleanup", []):
-                    for buf_name in (buf_u, buf_vh):
-                        module._buffers.pop(buf_name, None)
-                        module._non_persistent_buffers_set.discard(buf_name)
-                model._lora_proj_cleanup = []
-
-            self._removed = True
-            if not args.local_rank or args.local_rank in (-1, 0):
-                print(
-                    f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD"
-                )
+        if self._removed or self._proj_steps is None or state.global_step < self._proj_steps:
             return
 
-        # Still projecting: re-project the parameters onto the SVD subspaces so
-        # AdamW's preconditioning / weight decay can't drift them off-subspace.
+        for h in self._handles:
+            h.remove()
+        self._handles.clear()
+
+        # Free the SVD projection buffers that were registered on each LoRA
+        # module.  Without this they stay in GPU memory for the rest of training.
+        model = kwargs.get("model")
         if model is not None:
-            reproject_lora_parameters(model)
+            for module, buf_u, buf_vh in getattr(model, "_lora_proj_cleanup", []):
+                for buf_name in (buf_u, buf_vh):
+                    module._buffers.pop(buf_name, None)
+                    module._non_persistent_buffers_set.discard(buf_name)
+            model._lora_proj_cleanup = []
+
+        self._removed = True
+        if not args.local_rank or args.local_rank in (-1, 0):
+            print(
+                f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD"
+            )
 
 
 # =============================================================================

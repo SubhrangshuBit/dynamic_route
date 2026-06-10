@@ -10,10 +10,9 @@ from lib.dataset import RadiologyDataset
 from lib.trainer import MRIVideoDataset
 from utils.io import get_assistant_marker_variants, mask_labels_for_assistant, seed_everything
 
-
 HOOK_TARGETS = {
     "visual_blocks": lambda m: m.model.visual.blocks,
-    "lang_layers":   lambda m: m.model.language_model.layers,
+    "lang_layers": lambda m: m.model.language_model.layers,
 }
 
 
@@ -22,12 +21,51 @@ _SCALAR_SIGNALS = {"visual_gradients", "lang_gradients"}
 
 def _fim(g: torch.Tensor) -> torch.Tensor:
     """Diagonal Fisher Information: E[g²] per hidden dim → (H_dim,)."""
-    return (g ** 2).flatten(0, -2).mean(dim=0)
+    return (g**2).flatten(0, -2).mean(dim=0)
+
+
+def _grad_vec(g: torch.Tensor) -> torch.Tensor:
+    """
+    Per-layer flattened gradient direction: mean of g over batch/token positions
+    → (H_dim,).
+
+    This collapses the (B, T, H) gradient into a single fixed-length vector per
+    layer (comparable across samples with different sequence lengths), which is
+    accumulated per class so the disease-vs-Normal cosine similarity can be
+    computed afterwards.
+    """
+    return g.flatten(0, -2).mean(dim=0)
+
+
+def _cosine_vs_normal(grad_vec: dict) -> dict:
+    """
+    Per-layer cosine similarity between each disease's mean gradient vector and
+    the Normal-class mean gradient vector for the same layer.
+
+    Args:
+        grad_vec: {disease: {layer_idx: Tensor(H_dim,)}} class-mean gradients.
+
+    Returns:
+        {disease: {layer_idx: float}}.  Normal vs itself is 1.0; layers with no
+        Normal reference are skipped.  cos → +1 means the disease gradient aligns
+        with Normal (entangled / non-discriminative), cos → −1 means it opposes
+        Normal (conflicting), and cos ≈ 0 means orthogonal.
+    """
+    normal = grad_vec.get("Normal", {})
+    out: dict = {}
+    for disease, layers in grad_vec.items():
+        out[disease] = {}
+        for li, vec in layers.items():
+            ref = normal.get(li)
+            if ref is None:
+                continue
+            out[disease][li] = float(torch.nn.functional.cosine_similarity(vec.flatten(), ref.flatten(), dim=0))
+    return out
 
 
 def _best_grad(grad_output, grad_input) -> torch.Tensor | None:
     g_out = grad_output[0].detach().float() if (grad_output and grad_output[0] is not None) else None
-    g_in  = grad_input[0].detach().float()  if (grad_input  and grad_input[0]  is not None) else None
+    g_in = grad_input[0].detach().float() if (grad_input and grad_input[0] is not None) else None
     if g_out is not None and (g_in is None or g_out.dim() >= g_in.dim()):
         return g_out
     return g_in
@@ -51,13 +89,16 @@ def _register_hooks(model) -> tuple[list, dict, list[int], list[int]]:
 
     storage: dict[str, dict] = {
         "visual_gradients": {},
-        "visual_fim":        {},
-        "lang_gradients":   {},
-        "lang_fim":          {},
+        "visual_fim": {},
+        "visual_grad_vec": {},
+        "lang_gradients": {},
+        "lang_fim": {},
+        "lang_grad_vec": {},
     }
     hooks: list = []
 
     for i, block in enumerate(HOOK_TARGETS["visual_blocks"](model)):
+
         def _vis_bwd(idx: int):
             def hook(module, grad_input, grad_output):
                 g = _best_grad(grad_output, grad_input)
@@ -65,10 +106,14 @@ def _register_hooks(model) -> tuple[list, dict, list[int], list[int]]:
                     storage["visual_gradients"][idx] = g.norm(dim=-1).mean().item()
                     if g.dim() >= 2:
                         storage["visual_fim"][idx] = _fim(g).cpu()
+                        storage["visual_grad_vec"][idx] = _grad_vec(g).cpu()
+
             return hook
+
         hooks.append(block.register_full_backward_hook(_vis_bwd(i)))
 
     for i, layer in enumerate(HOOK_TARGETS["lang_layers"](model)):
+
         def _lang_bwd(idx: int):
             def hook(module, grad_input, grad_output):
                 g = _best_grad(grad_output, grad_input)
@@ -76,7 +121,10 @@ def _register_hooks(model) -> tuple[list, dict, list[int], list[int]]:
                     storage["lang_gradients"][idx] = g.norm(dim=-1).mean().item()
                     if g.dim() >= 2:
                         storage["lang_fim"][idx] = _fim(g).cpu()
+                        storage["lang_grad_vec"][idx] = _grad_vec(g).cpu()
+
             return hook
+
         hooks.append(layer.register_full_backward_hook(_lang_bwd(i)))
 
     return hooks, storage, full_attn_indices, linear_attn_indices
@@ -92,10 +140,10 @@ def _run_sample(model, batch: dict, storage: dict) -> bool:
         storage[key].clear()
 
     device = next(model.parameters()).device
-    _extra_keys = {"raw_texts", "answer_label", "path_label", "question_type",
-                   "question_type_id", "_temp_dir"}
-    model_inputs = {k: v.to(device) if isinstance(v, torch.Tensor) else v
-                    for k, v in batch.items() if k not in _extra_keys}
+    _extra_keys = {"raw_texts", "answer_label", "path_label", "question_type", "question_type_id", "_temp_dir"}
+    model_inputs = {
+        k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items() if k not in _extra_keys
+    }
 
     try:
         model.zero_grad()
@@ -145,11 +193,11 @@ def _build_batch(example: dict, config: dict, processor, tmpdir: str) -> dict | 
         print(f"[attr] Processor error: {e}")
         return None
 
-    pad_token_id    = processor.tokenizer.pad_token_id
+    pad_token_id = processor.tokenizer.pad_token_id
     marker_variants = get_assistant_marker_variants(processor.tokenizer)
     mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants)
     batch["answer_label"] = [example["answer_label"]]
-    batch["path_label"]   = [example.get("path_label", "")]
+    batch["path_label"] = [example.get("path_label", "")]
     return batch
 
 
@@ -163,30 +211,41 @@ def compute_attributions(
 
     Returns:
         {
-          "visual_gradients":   {disease: {block_idx: float}},
-          "visual_fim":          {disease: {block_idx: Tensor(H_dim,)}},
-          "lang_gradients":     {disease: {layer_idx: float}},
-          "lang_fim":            {disease: {layer_idx: Tensor(H_dim,)}},
-          "full_attn_indices":   list[int],
-          "linear_attn_indices": list[int],
+          "visual_gradients":     {disease: {block_idx: float}},   # mean grad norm
+          "visual_fim":            {disease: {block_idx: Tensor(H_dim,)}},
+          "visual_grad_cosine":   {disease: {block_idx: float}},   # cos(disease, Normal)
+          "lang_gradients":       {disease: {layer_idx: float}},
+          "lang_fim":              {disease: {layer_idx: Tensor(H_dim,)}},
+          "lang_grad_cosine":     {disease: {layer_idx: float}},
+          "full_attn_indices":     list[int],
+          "linear_attn_indices":   list[int],
         }
+
+    The *_grad_cosine entries give, per layer, the cosine similarity between the
+    disease-class mean gradient and the Normal-class mean gradient (see
+    _cosine_vs_normal); they are consumed alongside the gradient norms by the
+    "top-grads" layer selector to favour less-conflicting layers/params.
     """
     eager_config = {**config, "attn_implementation": "eager", "use_lora": False}
     model, processor = load_model(eager_config)
+    # load_model honours config["device_map"] (null for DDP training), so the
+    # model comes back on CPU here. Attribution runs single-process, so place it
+    # on GPU explicitly — the Qwen vision tower needs CUDA tensors.
+    if torch.cuda.is_available():
+        model.to("cuda")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(True)
 
     hooks, storage, full_attn_indices, linear_attn_indices = _register_hooks(model)
 
-    raw_dataset   = RadiologyDataset(json_path)
+    raw_dataset = RadiologyDataset(json_path)
     video_dataset = MRIVideoDataset(raw_dataset, config, processor)
 
     with open(json_path) as f:
         raw_records: list[dict] = json.load(f)
     id_to_disease: dict[str, str] = {
-        r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown")
-        for r in raw_records
+        r.get("ID", r.get("NACCID", "")): r.get("disease", "unknown") for r in raw_records
     }
 
     acc: dict[str, dict] = {k: defaultdict(lambda: defaultdict(list)) for k in storage}
@@ -197,7 +256,7 @@ def compute_attributions(
             continue
 
         sample_id = example.get("id", "")
-        disease   = id_to_disease.get(sample_id, "unknown")
+        disease = id_to_disease.get(sample_id, "unknown")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             batch = _build_batch(example, config, processor, tmpdir)
@@ -234,10 +293,18 @@ def compute_attributions(
         }
 
     results: dict = {
-        key: (_avg_scalars if key in _SCALAR_SIGNALS else _avg_tensors)(signal_acc)
-        for key, signal_acc in acc.items()
+        key: (_avg_scalars if key in _SCALAR_SIGNALS else _avg_tensors)(signal_acc) for key, signal_acc in acc.items()
     }
-    results["full_attn_indices"]   = full_attn_indices
+
+    # Per-layer disease-vs-Normal gradient cosine similarity, computed from the
+    # class-mean gradient vectors.  Stored alongside the gradient norms and used
+    # by the "top-grads" selector; the bulky intermediate per-class mean vectors
+    # are then dropped to keep attr_results.pt small.
+    results["visual_grad_cosine"] = _cosine_vs_normal(results["visual_grad_vec"])
+    results["lang_grad_cosine"] = _cosine_vs_normal(results["lang_grad_vec"])
+    del results["visual_grad_vec"], results["lang_grad_vec"]
+
+    results["full_attn_indices"] = full_attn_indices
     results["linear_attn_indices"] = linear_attn_indices
 
     os.makedirs(out_dir, exist_ok=True)
@@ -252,8 +319,8 @@ if __name__ == "__main__":
     import yaml, sys
 
     config_path = sys.argv[1] if len(sys.argv) > 1 else "train_config.yml"
-    json_path   = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/NACC_ATTR_DATA.json"
-    out_dir     = sys.argv[3] if len(sys.argv) > 3 else "dataset/attributions"
+    json_path = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/NACC_ATTR_DATA.json"
+    out_dir = sys.argv[3] if len(sys.argv) > 3 else "dataset/attributions"
 
     with open(config_path) as f:
         config = yaml.safe_load(f)

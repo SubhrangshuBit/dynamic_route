@@ -7,12 +7,6 @@
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-# ── Submission helper ─────────────────────────────────────────────────────────
-# submit <experiment_base> <dataset> <seed>
-#   experiment_base : base name without _SEEDxxx suffix (main.py appends it)
-#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy
-#   seed            : integer seed
-
 submit() {
     local exp="$1" ds="$2" seed="$3"
 
@@ -71,6 +65,10 @@ EOF
 }
 
 # == Submit across 5 seeds =====================================================
+# submit <experiment_base> <dataset> <seed>
+#   experiment_base : base name without _SEEDxxx suffix (main.py appends it)
+#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy
+#   seed            : integer seed
 for seed in 0 1 7 42 123; do
     submit "test" "test" "$seed"
 done
