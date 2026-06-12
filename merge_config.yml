@@ -1,8 +1,8 @@
 # Experiment
 # =============================================================================
 seed: 42
-dataset_name: 'WhiteMatterHyperintensity'
-experiment_name: 'GRAM_K5'
+dataset_name: 'Hemorrhage'
+experiment_name: 'GRAM_K10_THETA'
 
 # =============================================================================
 # Model
@@ -22,7 +22,7 @@ lora_path: [
 
 # Optional: merge multiple LoRA adapters (LINEAR / TIES / DARE-TIES)
 lora_merge_density: 1.0
-lora_merge_weights: [1.0, 1.0, 1.0]
+lora_merge_weights: [0.33, 0.33, 0.33]
 lora_merge_combination_type: "ties"
 
 # Optional: normalise each adapter's task vector to a shared per-layer

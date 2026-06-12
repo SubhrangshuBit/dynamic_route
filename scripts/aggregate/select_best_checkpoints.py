@@ -6,7 +6,7 @@ and identify the best checkpoint by eval_clinical_balanced_accuracy.
 Usage (from project root):
     source dymerge/bin/activate
     python scripts/select_best_checkpoints.py
-    python scripts/select_best_checkpoints.py --experiment experiment_E_PGDSteps \
+    python scripts/select_best_checkpoints.py --experiment experiment_name \
         --datasets Hemorrhage --seeds 0 1 7 42 123
 """
 
@@ -28,7 +28,7 @@ EXPERIMENTS = {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
-    "experiment_E_PGDSteps": {
+    "Linear_LoRA": {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
@@ -36,7 +36,7 @@ EXPERIMENTS = {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
-    "GRAM_K10": {
+    "GRAM_K10_THETA": {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },

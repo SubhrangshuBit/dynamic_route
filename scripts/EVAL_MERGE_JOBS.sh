@@ -82,38 +82,35 @@ EOF
 }
 
 # ── Adapter paths per experiment × seed ──────────────────────────────────────
-# Each array: (Hemorrhage_ckpt  TemporalAtrophy_ckpt  FrontalAtrophy_ckpt)
-# TODO: fill in FrontalAtrophy checkpoint numbers once training is complete.
-
-# experiment_E_PGDSteps
-EXP_E="GRAM_K5"
+# Ours
+EXP_E="GRAM_K10_THETA"
 EXP_E_seed0=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed0/checkpoint-340"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed0/checkpoint-440"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed0/checkpoint-320"
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed0/checkpoint-500"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed0/checkpoint-500"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed0/checkpoint-300"
 )
 EXP_E_seed1=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed1/checkpoint-340"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed1/checkpoint-460"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed1/checkpoint-400"
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed1/checkpoint-500"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed1/checkpoint-640"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed1/checkpoint-300"
 )
 EXP_E_seed7=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed7/checkpoint-440"
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed7/checkpoint-240"
     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed7/checkpoint-500"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed7/checkpoint-380"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed7/checkpoint-260"
 )
 EXP_E_seed42=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed42/checkpoint-180"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed42/checkpoint-340"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed42/checkpoint-300"
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed42/checkpoint-200"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed42/checkpoint-660"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed42/checkpoint-320"
 )
 EXP_E_seed123=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed123/checkpoint-200"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed123/checkpoint-220"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed123/checkpoint-360"
+    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed123/checkpoint-400"
+    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed123/checkpoint-480"
+    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed123/checkpoint-280"
 )
 
-# ALL_LORA
+# Baseline-I
 ALL="ALL_LORA"
 ALL_seed0=(
     "save_folder/checkpoints/${ALL}/Hemorrhage/seed0/checkpoint-380"
@@ -140,29 +137,67 @@ ALL_seed123=(
     "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed123/checkpoint-560"
     "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed123/checkpoint-360"
 )
+# Baseline-II
+LLORA="Linear_LoRA"
+LLORA_seed0=(
+    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed0/checkpoint-220"
+    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed0/checkpoint-340"
+    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed0/checkpoint-140"
+)
+LLORA_seed1=(
+    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed1/checkpoint-280"
+    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed1/checkpoint-280"
+    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed1/checkpoint-240"
+)
+LLORA_seed7=(
+    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed7/checkpoint-420"
+    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed7/checkpoint-500"
+    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed7/checkpoint-120"
+)
+LLORA_seed42=(
+    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed42/checkpoint-240"
+    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed42/checkpoint-340"
+    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed42/checkpoint-100"
+)
+LLORA_seed123=(
+    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed123/checkpoint-340"
+    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed123/checkpoint-440"
+    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed123/checkpoint-180"
+)
 
 # ── Submit jobs ───────────────────────────────────────────────────────────────
-DATASETS=(WhiteMatterHyperintensity) # Hemorrhage TemporalAtrophy FrontalAtrophy
-ALGORITHMS=(linear ties)
+DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy) # WhiteMatterHyperintensity
+ALGORITHMS=(linear)
 
 # experiment_E_PGDSteps
+for algo in "${ALGORITHMS[@]}"; do
+    for ds in "${DATASETS[@]}"; do
+        submit_merge "${EXP_E}" "$algo" "$ds" 0   "${EXP_E_seed0[@]}"
+        submit_merge "${EXP_E}" "$algo" "$ds" 1   "${EXP_E_seed1[@]}"
+        submit_merge "${EXP_E}" "$algo" "$ds" 7   "${EXP_E_seed7[@]}"
+        submit_merge "${EXP_E}" "$algo" "$ds" 42  "${EXP_E_seed42[@]}"
+        submit_merge "${EXP_E}" "$algo" "$ds" 123 "${EXP_E_seed123[@]}"
+    done
+done
+
+# # ALL_LORA
 # for algo in "${ALGORITHMS[@]}"; do
 #     for ds in "${DATASETS[@]}"; do
-#         submit_merge "${EXP_E}" "$algo" "$ds" 0   "${EXP_E_seed0[@]}"
-#         submit_merge "${EXP_E}" "$algo" "$ds" 1   "${EXP_E_seed1[@]}"
-#         submit_merge "${EXP_E}" "$algo" "$ds" 7   "${EXP_E_seed7[@]}"
-#         submit_merge "${EXP_E}" "$algo" "$ds" 42  "${EXP_E_seed42[@]}"
-#         submit_merge "${EXP_E}" "$algo" "$ds" 123 "${EXP_E_seed123[@]}"
+#         submit_merge "${ALL}" "$algo" "$ds" 0   "${ALL_seed0[@]}"
+#         submit_merge "${ALL}" "$algo" "$ds" 1   "${ALL_seed1[@]}"
+#         submit_merge "${ALL}" "$algo" "$ds" 7   "${ALL_seed7[@]}"
+#         submit_merge "${ALL}" "$algo" "$ds" 42  "${ALL_seed42[@]}"
+#         submit_merge "${ALL}" "$algo" "$ds" 123 "${ALL_seed123[@]}"
 #     done
 # done
 
-# ALL_LORA
-for algo in "${ALGORITHMS[@]}"; do
-    for ds in "${DATASETS[@]}"; do
-        submit_merge "${ALL}" "$algo" "$ds" 0   "${ALL_seed0[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 1   "${ALL_seed1[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 7   "${ALL_seed7[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 42  "${ALL_seed42[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 123 "${ALL_seed123[@]}"
-    done
-done
+# Linear_LoRA
+# for algo in "${ALGORITHMS[@]}"; do
+#     for ds in "${DATASETS[@]}"; do
+#         submit_merge "${LLORA}" "$algo" "$ds" 0   "${LLORA_seed0[@]}"
+#         submit_merge "${LLORA}" "$algo" "$ds" 1   "${LLORA_seed1[@]}"
+#         submit_merge "${LLORA}" "$algo" "$ds" 7   "${LLORA_seed7[@]}"
+#         submit_merge "${LLORA}" "$algo" "$ds" 42  "${LLORA_seed42[@]}"
+#         submit_merge "${LLORA}" "$algo" "$ds" 123 "${LLORA_seed123[@]}"
+#     done
+# done

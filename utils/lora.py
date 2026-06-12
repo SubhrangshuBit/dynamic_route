@@ -89,7 +89,7 @@ def _extract_lora_tag(adapter_path):
     parts = os.path.normpath(os.path.abspath(adapter_path)).split(os.sep)
     for i, part in enumerate(parts):
         if part.startswith("checkpoint-"):
-            ckpt_num = part[len("checkpoint-"):]
+            ckpt_num = part[len("checkpoint-") :]
             parent = parts[i - 1] if i > 0 else "unknown"
             # Immediate parent is seed{N} — step up to the dataset directory.
             if parent.startswith("seed") and parent[4:].isdigit() and i >= 2:
