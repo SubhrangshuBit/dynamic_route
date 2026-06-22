@@ -164,9 +164,7 @@ def _select_top_k_modules(
             # Normal-class gradient (see compute_attr._cosine_vs_normal).  Missing
             # entries default to 1.0 (perfectly aligned) so the weight below is a
             # no-op (×1) and old attr files without cosine reduce to plain grad_ratio.
-            df["cos_sim"] = df.apply(
-                lambda r: cos_dict.get(r["disease"], {}).get(r["layer"], 1.0), axis=1
-            )
+            df["cos_sim"] = df.apply(lambda r: cos_dict.get(r["disease"], {}).get(r["layer"], 1.0), axis=1)
             # Conflict-aware score: weight grad_ratio by (2 − cos_sim), which uses
             # both the sign and magnitude of the cosine.  Aligned/entangled layers
             # (cos → +1) keep weight ≈ 1, while layers whose disease gradient

@@ -39,7 +39,7 @@ import pandas as pd
 # ─────────────────────────────────────────────────────────────────────────────
 RESULTS_DIR = Path("results")
 ADAPTER_DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # training tasks (used for merge tag)
-DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # eval datasets # ,
+DATASETS = ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"]  # eval datasets # "WhiteMatterHyperintensity"
 MODEL_STEM = "Qwen3.5-4B"
 DEFAULT_OUT = Path("results/Test_summary.xlsx")
 
@@ -119,28 +119,16 @@ EXPERIMENT_GROUPS = [
             123: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 180}},
         },
     },
-    # {
-    #     "group": "GRAM_K5",
-    #     "lora_location": "Top-K (max=5+min=5)",
-    #     "grad_desc": "Projected (Column space)",
-    #     "seeds": {
-    #         0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
-    #         1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
-    #         7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
-    #         42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
-    #         123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
-    #     },
-    # },
     {
-        "group": "GRAM_K5_THETA",
+        "group": "GRAM_K5",
         "lora_location": "Top-K (max=5+min=5)",
-        "grad_desc": "Projected (Column space)",
+        "grad_desc": "PGD",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 320, "FrontalAtrophy": 440}},
-            1: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 260, "FrontalAtrophy": 300}},
-            7: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 560, "FrontalAtrophy": 440}},
-            42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 460, "FrontalAtrophy": 320}},
-            123: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 460, "FrontalAtrophy": 380}},
+            0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
+            1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
+            7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
+            42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
+            123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
         },
     },
 ]
@@ -172,7 +160,7 @@ def merged_path(group, seed, ds, algo_short, ckpts):
         RESULTS_DIR
         / group
         / "merged"
-        / "task_arithmetic"
+        / "density0.2_wt1.0"
         / f"seed{seed}"
         / f"{MODEL_STEM}_merged"
         / tag
