@@ -24,19 +24,22 @@ def main(config):
     model, processor = load_model(config)
 
     use_multitask = config.get("use_multitask", False)
+    # Train-time augmentation adds variation, especially for the oversampled
+    # minority class; never applied to val/eval.
+    augment = config.get("augment", True)
 
     if use_multitask:
         from lib.multitask import load_multitask_dataset
 
         base_dir = config.get("multitask_base_dir", "dataset/naccqa")
         print(f"Multi-task training: loading all tasks from {base_dir}")
-        dataset = load_multitask_dataset(base_dir, "train", config, processor)
-        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor)
+        dataset = load_multitask_dataset(base_dir, "train", config, processor, augment=augment)
+        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor, augment=False)
     else:
         train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
         val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
-        dataset = load_dataset(train_dataset_path, config, processor)
-        eval_dataset = load_dataset(val_dataset_path, config, processor)
+        dataset = load_dataset(train_dataset_path, config, processor, augment=augment)
+        eval_dataset = load_dataset(val_dataset_path, config, processor, augment=False)
 
     trainer = trainer_loader(
         config,

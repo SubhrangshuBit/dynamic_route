@@ -218,11 +218,16 @@ def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_co
     return class_weights, [class_weights[lbl] for lbl in clean_labels]
 
 
-def build_weighted_sampler(sample_weights):
-    """Build a WeightedRandomSampler from per-sample weights."""
+def build_weighted_sampler(sample_weights, num_samples=None):
+    """Build a WeightedRandomSampler from per-sample weights.
+
+    num_samples is the number of draws per epoch (defaults to len(sample_weights)).
+    Setting it above the dataset size gives the majority class fuller coverage even
+    while the minority is oversampled (see ``sampler_oversample_factor``).
+    """
     return WeightedRandomSampler(
         weights=torch.tensor(sample_weights, dtype=torch.float64),
-        num_samples=len(sample_weights),
+        num_samples=num_samples or len(sample_weights),
         replacement=True,
     )
 
@@ -258,29 +263,26 @@ class _FilteredWandbCallback(WandbCallback):
 # =============================================================================
 
 
-class _GradProjectionPhaseCallback(TrainerCallback):
+class _LoraProjectionPhaseCallback(TrainerCallback):
     """
     Drive projected gradient descent for the LoRA adapters.
 
-    While in the projected phase the backward hooks project lora_A/lora_B
-    *gradients* onto the row/column space of the frozen base weight W_0, and this
-    callback folds the projection into the descent *step* itself: it snapshots the
-    LoRA weights just before ``optimizer.step()`` (on_pre_optimizer_step), then
-    projects the realised optimizer update Δ = θ_new − θ_old onto the SVD subspace
-    and re-applies only the projected step (on_optimizer_step, project_lora_update).
-    Projecting the step — rather than re-projecting the absolute parameters after
-    the fact — keeps ΔW = B·A confined exactly under AdamW's per-coordinate
-    preconditioning and decoupled weight decay (the gradient hooks alone only
-    enforce confinement under plain SGD).
+    This callback folds the subspace projection into the descent *step* itself: it
+    snapshots the LoRA weights just before ``optimizer.step()``
+    (on_pre_optimizer_step), then projects the realised optimizer update
+    Δ = θ_new − θ_old onto the frozen-W_0 SVD subspace and re-applies only the
+    projected step (on_optimizer_step, project_lora_update).  Projecting the step —
+    rather than re-projecting the absolute parameters after the fact — keeps
+    ΔW = B·A confined exactly under AdamW's per-coordinate preconditioning and
+    decoupled weight decay.
 
     `proj_steps` controls the phase length:
       - None: project for the entire run.
-      - N:    project for the first N steps, then remove the hooks, free the SVD
-              buffers, and continue with standard (unprojected) GD.
+      - N:    project for the first N steps, then free the SVD buffers and continue
+              with standard (unprojected) GD.
     """
 
-    def __init__(self, hook_handles: list, proj_steps: int | None = None):
-        self._handles = hook_handles
+    def __init__(self, proj_steps: int | None = None):
         self._proj_steps = proj_steps  # None = project for the whole run
         self._removed = False
         self._snapshot: dict = {}
@@ -305,13 +307,9 @@ class _GradProjectionPhaseCallback(TrainerCallback):
         self._snapshot = {}
 
     def on_step_end(self, args, state, control, **kwargs):
-        # End of the projected phase: remove hooks, free buffers, switch to GD.
+        # End of the projected phase: free the SVD buffers, switch to standard GD.
         if self._removed or self._proj_steps is None or state.global_step < self._proj_steps:
             return
-
-        for h in self._handles:
-            h.remove()
-        self._handles.clear()
 
         # Free the SVD projection buffers that were registered on each LoRA
         # module.  Without this they stay in GPU memory for the rest of training.
@@ -325,9 +323,7 @@ class _GradProjectionPhaseCallback(TrainerCallback):
 
         self._removed = True
         if not args.local_rank or args.local_rank in (-1, 0):
-            print(
-                f"[GradProj] Removed gradient-projection hooks at step {state.global_step}; switching to standard GD"
-            )
+            print(f"[LoRA proj] Ended projection phase at step {state.global_step}; switching to standard GD")
 
 
 # =============================================================================
@@ -475,7 +471,11 @@ def trainer_loader(
             sample_weights.extend(task_w)
     else:
         _, sample_weights = build_class_weights(labels, answer_options=answer_options)
-    sampler = build_weighted_sampler(sample_weights) if labels else None
+    # Draw more samples per epoch than the dataset size so the undersampled
+    # majority class still gets broad coverage while the minority is oversampled.
+    oversample_factor = config.get("sampler_oversample_factor", 2.0)
+    num_samples = int(len(sample_weights) * oversample_factor) if labels else None
+    sampler = build_weighted_sampler(sample_weights, num_samples=num_samples) if labels else None
 
     class QATrainer(Trainer):
         """Trainer with GPU cleanup, QA eval metrics, and filtered W&B logging."""
@@ -491,19 +491,14 @@ def trainer_loader(
             self._eval_qtype_ids: list = []
             self._eval_path_labels: list = []
 
-        def get_train_dataloader(self):
-            if self._sampler is None:
-                return super().get_train_dataloader()
-            from torch.utils.data import DataLoader
-
-            return DataLoader(
-                self.train_dataset,
-                batch_size=self.args.per_device_train_batch_size,
-                sampler=self._sampler,
-                collate_fn=self.data_collator,
-                num_workers=self.args.dataloader_num_workers,
-                pin_memory=self.args.dataloader_pin_memory,
-            )
+        def _get_train_sampler(self, train_dataset=None):
+            # Return the precomputed WeightedRandomSampler and let the base Trainer
+            # build + accelerate.prepare the dataloader, so it is correctly sharded
+            # across DDP ranks (overriding get_train_dataloader with a raw DataLoader
+            # would skip preparation, duplicating data and inflating step/epoch counts).
+            if self._sampler is not None:
+                return self._sampler
+            return super()._get_train_sampler(train_dataset)
 
         def log(self, logs, *args, **kwargs):
             """Augment eval logs with QA metrics and print a readable summary."""
@@ -748,16 +743,14 @@ def trainer_loader(
                 greater_is_better=True,
             )
         )
-    # Register the projection-phase callback whenever gradient projection is on.
-    # It re-projects parameters every step (needed for exact confinement under
-    # AdamW); proj_steps=None means project for the whole run, while an integer
-    # ends the projected phase and frees the SVD buffers at that step.
+    # Register the projection-phase callback whenever update projection is on.
+    # It projects the realised LoRA update onto the SVD subspace every step (exact
+    # confinement under AdamW); proj_steps=None means project for the whole run,
+    # while an integer ends the projected phase and frees the SVD buffers at that step.
     proj_steps = config.get("lora_grad_projection_steps", None)
-    if config.get("lora_grad_projection", False):
-        hook_handles = getattr(model, "_lora_proj_hooks", [])
-        if hook_handles:
-            proj_steps_int = int(proj_steps) if proj_steps is not None else None
-            callbacks.append(_GradProjectionPhaseCallback(hook_handles, proj_steps=proj_steps_int))
+    if config.get("lora_grad_projection", False) and getattr(model, "_lora_proj_cleanup", None):
+        proj_steps_int = int(proj_steps) if proj_steps is not None else None
+        callbacks.append(_LoraProjectionPhaseCallback(proj_steps=proj_steps_int))
 
     return QATrainer(
         model=model,

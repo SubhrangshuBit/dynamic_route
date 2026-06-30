@@ -48,23 +48,18 @@ lora_alpha_pattern:
 #   "top-grads" – keep the max-k and min-k layers by the conflict-aware score
 #                 grad_ratio·(2−cos_sim), where grad_ratio = value/(value+Normal)
 #                 and cos_sim is the disease-vs-Normal gradient cosine for that
-#                 layer (from attr_results.pt).  Layers whose gradient conflicts
-#                 with Normal (cos→−1) are up-weighted toward ×3, favouring the
-#                 less-entangled / more discriminative layers and params.
-# lora_top_k: number of modules to keep; ignored when algo is "all".
-#   Omit (or set to null) to keep all modules regardless of algo.
-lora_top_k_algo: "top-grads" # all top-grads
-lora_top_k: 5
+#                 layer.
+lora_top_k_algo: "all"
+lora_top_k: null
 lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "column_space"            # omit or "default" for standard PEFT init
-# Projected gradient descent for the LoRA adapters.  Backward hooks project the
-# raw gradient onto the frozen-W0 SVD subspace, and the realised AdamW update
-# Δ=θ_new−θ_old is projected onto the same subspace each step (true PGD: the
-# projection acts on the descent step, not on the absolute parameters).
-lora_grad_projection: true          # omit or false to skip projection hooks
+lora_init_mode: "default"            # omit or "default" for standard PEFT init
+# Projected gradient descent for the LoRA adapters.  The realised AdamW update
+# Δ=θ_new−θ_old is projected onto the frozen-W0 SVD subspace each step (true PGD:
+# the projection acts on the descent step, not on the absolute parameters).
+lora_grad_projection: true          # omit or false to skip update projection
 lora_proj_sv_pct: 0.90               # fraction of singular value energy explained by top-k vectors (null = all)
 lora_proj_space: "column_space"                # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_grad_projection_steps: 100     # null = always project; N = project for first N steps, then standard GD
+lora_grad_projection_steps: null     # null = always project; N = project for first N steps, then standard GD
 
 lora_target_modules:
   # Stage 1 — all vision encoder attention layers (Q/K/V fused as qkv).
@@ -124,6 +119,25 @@ temporal_merge_size: 2   # Frame count must be divisible by this
 # =============================================================================
 # Class labels used by the WeightedRandomSampler (must match RadiologyDataset.path_labels).
 answer_options: ["Normal", "Abnormal"]
+
+# WeightedRandomSampler draws (oversample_factor × dataset_size) samples per epoch.
+# >1 lets the undersampled majority class still get broad coverage while the
+# minority is oversampled.  Note: steps/epoch (and the cosine LR horizon) scale
+# with this factor.
+sampler_oversample_factor: 2.0
+
+# Train-time MRI augmentation (torch-only; applied per volume, never to val/test).
+# Adds variation so repeated minority-class draws aren't identical.  Set false to
+# disable; override individual magnitudes under augment_params.
+augment: true
+# augment_params:        # uncomment to override defaults in lib/dataset.py
+#   p_flip: 0.5
+#   max_rotation: 10.0
+#   max_translate: 0.06
+#   scale_range: [0.92, 1.08]
+#   contrast: 0.15
+#   gamma: 0.15
+#   noise_std: 6.0
 
 # Focal loss: reduces the model's ability to exploit majority-class shortcuts
 # by down-weighting easy (high-confidence) tokens.

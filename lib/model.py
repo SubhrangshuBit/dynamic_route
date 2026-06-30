@@ -266,7 +266,7 @@ def _compute_svd_cache(model) -> dict:
     Compute economy SVD of every LoRA base weight once and return a dict
     {module_name: (U, S, Vh)} stored on CPU.
 
-    Shared between init_lora_weights and register_gradient_projection_hooks
+    Shared between init_lora_weights and setup_lora_projection
     so that SVD is never computed twice per layer.  Tensors are kept on CPU
     to avoid holding large float32 matrices on the GPU during initialisation;
     they are moved to the appropriate device on demand when consumed.
@@ -439,15 +439,20 @@ def init_lora_weights(model, mode: str = "default", svd_cache: dict | None = Non
     print(f"[LoRA init] Completed weight initialisation (mode={mode})")
 
 
-def register_gradient_projection_hooks(
+def setup_lora_projection(
     model,
     mode: str = "column_space",
     sv_pct: float | None = None,
     max_k: int | None = None,
     svd_cache: dict | None = None,
-) -> list:
+) -> None:
     """
-    Register backward hooks projecting lora_A/B gradients via SVD of W_0.
+    Register the SVD subspace buffers used to project the LoRA update step.
+
+    For each LoRA layer this computes the SVD of the frozen base weight W_0 and
+    stores the selected left/right singular vectors (U_k, Vh_k) as buffers on the
+    module.  ``project_lora_update`` reads these buffers to confine the realised
+    optimizer update Δ = θ_new − θ_old to the chosen subspace after every step
 
     sv_pct controls how much of the singular value energy to include:
       column_space: use the minimum top-k singular vectors that explain sv_pct of total energy.
@@ -455,25 +460,22 @@ def register_gradient_projection_hooks(
     sv_pct=None uses all singular vectors.
 
     max_k: hard cap on k after sv_pct selection.  Prevents degenerate full-rank
-           projection on near-isotropic layers where sv_pct would select k ≈ rank(W_0).
-           Recommended: set to a small multiple of lora_r (e.g. 4×r).
+           projection on near-isotropic layers where sv_pct would select k is ~rank(W_0).
 
     svd_cache: optional {module_name: (U, S, Vh)} from _compute_svd_cache.
                When provided, SVD is read from the cache instead of recomputed.
 
-    Returns hook handles; keep alive for the duration of training.
-    Stores cleanup metadata as model._lora_proj_cleanup for buffer removal when
-    hooks are later removed.
+    Stores cleanup metadata as model._lora_proj_cleanup so the projection-phase
+    callback can free the buffers when the projected phase ends.
     """
     try:
         from peft.tuners.lora.layer import LoraLayer
     except ImportError as exc:
-        raise ImportError("peft is required for register_gradient_projection_hooks") from exc
+        raise ImportError("peft is required for setup_lora_projection") from exc
 
     if mode not in ("column_space", "null_space"):
         raise ValueError(f"Unknown projection mode '{mode}'")
 
-    handles = []
     cleanup_info = []  # [(module, buf_u_name, buf_vh_name), ...]
 
     for name, module in model.named_modules():
@@ -540,35 +542,12 @@ def register_gradient_projection_hooks(
         module.register_buffer(buf_vh, Vh_k, persistent=False)
         cleanup_info.append((module, buf_u, buf_vh))
 
-        for adapter_name in list(module.lora_A.keys()):
-            A_param = module.lora_A[adapter_name].weight  # r × d_in
-            B_param = module.lora_B[adapter_name].weight  # d_out × r
-
-            def _make_A_hook(mod, bname):
-                def _hook(grad):
-                    Vh_k = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                    return grad @ Vh_k.T @ Vh_k
-
-                return _hook
-
-            def _make_B_hook(mod, bname):
-                def _hook(grad):
-                    U_k = getattr(mod, bname).to(dtype=grad.dtype, device=grad.device)
-                    return U_k @ U_k.T @ grad
-
-                return _hook
-
-            if A_param.requires_grad:
-                handles.append(A_param.register_hook(_make_A_hook(module, buf_vh)))
-            if B_param.requires_grad:
-                handles.append(B_param.register_hook(_make_B_hook(module, buf_u)))
-
-    # Store cleanup metadata so _GradProjectionPhaseCallback can free buffers.
+    # Store cleanup metadata so the projection-phase callback can free buffers.
     model._lora_proj_cleanup = cleanup_info
     print(
-        f"[LoRA proj] Registered {len(handles)} gradient projection hooks (mode={mode}, sv_pct={sv_pct}, max_k={max_k})"
+        f"[LoRA proj] Registered projection subspaces for {len(cleanup_info)} LoRA layers "
+        f"(mode={mode}, sv_pct={sv_pct}, max_k={max_k})"
     )
-    return handles
 
 
 def snapshot_lora_parameters(model) -> dict:
@@ -596,27 +575,21 @@ def snapshot_lora_parameters(model) -> dict:
 
 def project_lora_update(model, snapshot: dict) -> None:
     """
-    Projected gradient descent applied to the *update step* (true PGD under AdamW).
+    Projected gradient descent applied to the *update step*.
 
-    The backward hooks in register_gradient_projection_hooks project the raw
-    *gradient* onto the frozen-W_0 SVD subspace.  Under an adaptive optimizer
-    (AdamW) the per-coordinate second-moment preconditioning and decoupled weight
-    decay are diagonal operations that do not commute with the (dense,
-    non-axis-aligned) subspace projector, so the *realised* parameter step leaves
-    the intended subspace even though the gradient was projected — the hooks alone
-    only enforce projected GD under plain SGD.
-
-    Rather than correcting this after the fact by re-projecting the absolute
-    parameters, this folds the projection into the descent step itself: given
-    θ_old (from ``snapshot_lora_parameters``) and the optimizer-updated θ_new, it
-    recovers the realised update Δ = θ_new − θ_old, projects Δ onto the subspace
-    (A's rows → span(Vh_k), B's columns → span(U_k)), and re-applies only the
-    projected step θ = θ_old + P(Δ).  Because θ_old already lies in the subspace
-    and P is linear, θ_old + P(Δ) stays in the subspace exactly, for any optimizer.
+    Standard PGD is "take an unconstrained step, then project the iterate back onto
+    the feasible set".  Here the feasible set is the frozen-W_0 SVD subspace
+    (A's rows → span(Vh_k), B's columns → span(U_k)).  Because that subspace is
+    linear and θ_old already lies in it, projecting the updated parameters
+    θ_new = θ_old + Δ is equivalent to θ_old + P(Δ): given θ_old (from
+    ``snapshot_lora_parameters``) and the optimizer-updated θ_new, recover the
+    realised update Δ = θ_new − θ_old, project it onto the subspace, and re-apply
+    only the projected step θ = θ_old + P(Δ).
 
     Call once immediately after ``optimizer.step()``.  Uses the U_k / Vh_k buffers
-    registered on each LoRA module, tracked via model._lora_proj_cleanup.  No-op
-    once the projection phase has ended and the buffers have been freed.
+    registered by ``setup_lora_projection`` on each LoRA module, tracked via
+    model._lora_proj_cleanup.  No-op once the projection phase has ended and the
+    buffers have been freed.
     """
     cleanup = getattr(model, "_lora_proj_cleanup", None)
     if not cleanup or not snapshot:
@@ -738,7 +711,7 @@ def load_model(config: dict):
             # Cap k at 4× lora_r to prevent near-isotropic layers from projecting
             # through almost the full weight rank.
             lora_proj_max_k = config.get("lora_proj_max_k", 4 * config.get("lora_r", 8))
-            model._lora_proj_hooks = register_gradient_projection_hooks(
+            setup_lora_projection(
                 model,
                 mode=lora_proj_space,
                 sv_pct=lora_proj_sv_pct,
