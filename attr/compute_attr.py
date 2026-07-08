@@ -1,6 +1,7 @@
 # coding=utf-8
-import json
 import os
+import json
+import yaml, sys
 import tempfile
 from collections import defaultdict
 
@@ -14,8 +15,6 @@ HOOK_TARGETS = {
     "visual_blocks": lambda m: m.model.visual.blocks,
     "lang_layers": lambda m: m.model.language_model.layers,
 }
-
-
 _SCALAR_SIGNALS = {"visual_gradients", "lang_gradients"}
 
 
@@ -30,9 +29,8 @@ def _grad_vec(g: torch.Tensor) -> torch.Tensor:
     → (H_dim,).
 
     This collapses the (B, T, H) gradient into a single fixed-length vector per
-    layer (comparable across samples with different sequence lengths), which is
-    accumulated per class so the disease-vs-Normal cosine similarity can be
-    computed afterwards.
+    layer, which is accumulated per class so the disease-vs-Normal cosine similarity
+    can be computed afterwards.
     """
     return g.flatten(0, -2).mean(dim=0)
 
@@ -47,9 +45,9 @@ def _cosine_vs_normal(grad_vec: dict) -> dict:
 
     Returns:
         {disease: {layer_idx: float}}.  Normal vs itself is 1.0; layers with no
-        Normal reference are skipped.  cos → +1 means the disease gradient aligns
-        with Normal (entangled / non-discriminative), cos → −1 means it opposes
-        Normal (conflicting), and cos ≈ 0 means orthogonal.
+        Normal reference are skipped.  cos -> +1 means the disease gradient aligns
+        with Normal (entangled / non-discriminative), cos -> −1 means it opposes
+        Normal (conflicting), and cos = 0 means orthogonal.
     """
     normal = grad_vec.get("Normal", {})
     out: dict = {}
@@ -84,8 +82,8 @@ def _get_lang_layer_types(model) -> tuple[list[int], list[int]]:
 
 def _register_hooks(model) -> tuple[list, dict, list[int], list[int]]:
     full_attn_indices, linear_attn_indices = _get_lang_layer_types(model)
-    print(f"[attr] Full-attention lang layers   ({len(full_attn_indices)}): {full_attn_indices}")
-    print(f"[attr] Linear-attention lang layers ({len(linear_attn_indices)}): {linear_attn_indices}")
+    print(f"[ATTR] Full-attention lang layers   ({len(full_attn_indices)}): {full_attn_indices}")
+    print(f"[ATTR] Linear-attention lang layers ({len(linear_attn_indices)}): {linear_attn_indices}")
 
     storage: dict[str, dict] = {
         "visual_gradients": {},
@@ -100,7 +98,7 @@ def _register_hooks(model) -> tuple[list, dict, list[int], list[int]]:
     for i, block in enumerate(HOOK_TARGETS["visual_blocks"](model)):
 
         def _vis_bwd(idx: int):
-            def hook(module, grad_input, grad_output):
+            def hook(_, grad_input, grad_output):
                 g = _best_grad(grad_output, grad_input)
                 if g is not None:
                     storage["visual_gradients"][idx] = g.norm(dim=-1).mean().item()
@@ -153,10 +151,10 @@ def _run_sample(model, batch: dict, storage: dict) -> bool:
         outputs.loss.backward()
     except torch.cuda.OutOfMemoryError:
         torch.cuda.empty_cache()
-        print("[attr] OOM — skipping sample")
+        print("[ATTR] OOM — skipping sample")
         return False
     except Exception as e:
-        print(f"[attr] ERROR during forward/backward: {e}")
+        print(f"[ATTR] ERROR during forward/backward: {e}")
         return False
     finally:
         torch.cuda.empty_cache()
@@ -211,26 +209,23 @@ def compute_attributions(
 
     Returns:
         {
-          "visual_gradients":     {disease: {block_idx: float}},   # mean grad norm
-          "visual_fim":            {disease: {block_idx: Tensor(H_dim,)}},
-          "visual_grad_cosine":   {disease: {block_idx: float}},   # cos(disease, Normal)
+          "visual_gradients":     {disease: {block_idx: float}},
+          "visual_fim":           {disease: {block_idx: Tensor(H_dim,)}},
+          "visual_grad_cosine":   {disease: {block_idx: float}},
           "lang_gradients":       {disease: {layer_idx: float}},
-          "lang_fim":              {disease: {layer_idx: Tensor(H_dim,)}},
+          "lang_fim":             {disease: {layer_idx: Tensor(H_dim,)}},
           "lang_grad_cosine":     {disease: {layer_idx: float}},
-          "full_attn_indices":     list[int],
-          "linear_attn_indices":   list[int],
+          "full_attn_indices":    list[int],
+          "linear_attn_indices":  list[int],
         }
 
-    The *_grad_cosine entries give, per layer, the cosine similarity between the
-    disease-class mean gradient and the Normal-class mean gradient (see
-    _cosine_vs_normal); they are consumed alongside the gradient norms by the
+    The *_grad_cosine entries give, per layer, cosine similarity between the
+    disease-class mean gradient and the Normal-class mean gradient.
+    They are consumed alongside the gradient norms by the
     "top-grads" layer selector to favour less-conflicting layers/params.
     """
     eager_config = {**config, "attn_implementation": "eager", "use_lora": False}
     model, processor = load_model(eager_config)
-    # load_model honours config["device_map"] (null for DDP training), so the
-    # model comes back on CPU here. Attribution runs single-process, so place it
-    # on GPU explicitly — the Qwen vision tower needs CUDA tensors.
     if torch.cuda.is_available():
         model.to("cuda")
     model.eval()
@@ -272,7 +267,7 @@ def compute_attributions(
                 acc[key][disease][li].append(v)
 
         print(
-            f"[attr] {idx+1}/{len(video_dataset)}"
+            f"[ATTR] {idx+1}/{len(video_dataset)}"
             f"  id={sample_id}  disease={disease}"
             f"  vis_grad={len(storage['visual_gradients'])}"
             f"  lang_grad={len(storage['lang_gradients'])}"
@@ -310,14 +305,12 @@ def compute_attributions(
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "attr_results.pt")
     torch.save(results, out_path)
-    print(f"[attr] Saved → {out_path}")
+    print(f"[ATTR] Saved → {out_path}")
 
     return results
 
 
 if __name__ == "__main__":
-    import yaml, sys
-
     config_path = sys.argv[1] if len(sys.argv) > 1 else "train_config.yml"
     json_path = sys.argv[2] if len(sys.argv) > 2 else "dataset/naccqa/NACC_ATTR_DATA.json"
     out_dir = sys.argv[3] if len(sys.argv) > 3 else "dataset/attributions"
