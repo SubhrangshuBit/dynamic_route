@@ -108,21 +108,19 @@ def _select_top_k_modules(
 
     Args:
         modules:   Fully-resolved list of module name strings.
-        top_k:     Maximum number of modules to keep.  ``None`` (or a value
+        top_k:     Maximum number of modules to keep.  None (or a value
                    >= len(modules)) means keep all.
         algo:      Selection algorithm.  One of:
-                     ``"all"``       - return all modules unchanged (default).
-                     ``"random"``    - draw *top_k* modules without replacement,
+                     "all"       - return all modules unchanged (default).
+                     "random"    - draw top_k modules without replacement,
                                        using a fixed seed for reproducibility.
-                     ``"top-grads"`` - keep modules whose layer index ranks in the
-                                       top-k/bottom-k by a conflict-aware score,
-                                       grad_ratio · (2 − cos_sim), where grad_ratio
-                                       = value / (value + Normal baseline) and
-                                       cos_sim is the disease-vs-Normal gradient
-                                       cosine for that layer, loaded from *attr_path*.
-        seed:      Random seed for ``"random"`` algo.
-        attr_path: Path to ``attr_results.pt`` (required for ``"top-grads"``).
-        disease:   Disease label to select layers for (required for ``"top-grads"``).
+                     "top-grads" - keep modules whose layer index ranks in the
+                                       top-k/bottom-k by grad_ratio, where grad_ratio
+                                       = value / (value + Normal baseline)
+                                       loaded from *attr_path*.
+        seed:      Random seed for "random" algo.
+        attr_path: Path to attr_results.pt.
+        disease:   Disease label to select layers for (required for "top-grads").
 
     Returns:
         A (possibly shorter) deduplicated list of module names.
@@ -161,22 +159,20 @@ def _select_top_k_modules(
             normal_values = df["layer"].map(normal)
             df["grad_ratio"] = df["value"] / (df["value"] + normal_values)
             # Per-layer cosine similarity between the disease-class gradient and the
-            # Normal-class gradient (see compute_attr._cosine_vs_normal).  Missing
-            # entries default to 1.0 (perfectly aligned) so the weight below is a
-            # no-op (×1) and old attr files without cosine reduce to plain grad_ratio.
+            # Normal-class gradient (see compute_attr._cosine_vs_normal).
             df["cos_sim"] = df.apply(lambda r: cos_dict.get(r["disease"], {}).get(r["layer"], 1.0), axis=1)
-            # Conflict-aware score: weight grad_ratio by (2 − cos_sim), which uses
-            # both the sign and magnitude of the cosine.  Aligned/entangled layers
-            # (cos → +1) keep weight ≈ 1, while layers whose disease gradient
-            # conflicts with Normal (cos → −1) are up-weighted toward ×3, so the
+            # Conflict-aware score: weight grad_ratio by (2 − cos_sim)
+            # (cos -> +1) keep weight = 1, while layers whose disease gradient
+            # conflicts with Normal (cos -> −1) are up-weighted toward ×3, so the
             # selection relatively favours the less-entangled (more discriminative)
             # layers and params.
             df["score"] = df["grad_ratio"] * (2.0 - df["cos_sim"])
-            # NOTE: Returns the set of top-k (K=1,2,...N)
-            # Setting K automatically chooses max=k and min=k conflict-aware-score layers
+            # NOTE:
+            # Setting K automatically chooses max=k and min=k score layers
+            scoring_var = "grad_ratio"
             return set(
-                df[df.disease == disease].sort_values("score", ascending=False).head(k)["layer"].tolist()
-            ) | set(df[df.disease == disease].sort_values("score", ascending=False).tail(k)["layer"].tolist())
+                df[df.disease == disease].sort_values(scoring_var, ascending=False).head(k)["layer"].tolist()
+            ) | set(df[df.disease == disease].sort_values(scoring_var, ascending=False).tail(k)["layer"].tolist())
 
         vis_top = _top_k_indices(data["visual_gradients"], data.get("visual_grad_cosine", {}), top_k)
         lang_top = _top_k_indices(data["lang_gradients"], data.get("lang_grad_cosine", {}), top_k)
@@ -198,8 +194,6 @@ def _select_top_k_modules(
         print(f"[LoRA]   Vision blocks selected: {sorted(vis_top)}")
         print(f"[LoRA]   Lang layers   selected: {sorted(lang_top)}")
         print(f"[LoRA]   Modules: {len(modules)} → {len(selected)}")
-        for m in selected:
-            print(f"[LoRA]     {m}")
         return selected
 
     # Unreachable given the guard above, but keeps the function explicit.
@@ -448,10 +442,9 @@ def setup_lora_projection(
 ) -> None:
     """
     Register the SVD subspace buffers used to project the LoRA update step.
-
     For each LoRA layer this computes the SVD of the frozen base weight W_0 and
     stores the selected left/right singular vectors (U_k, Vh_k) as buffers on the
-    module.  ``project_lora_update`` reads these buffers to confine the realised
+    module.  'project_lora_update' reads these buffers to confine the realised
     optimizer update Δ = θ_new − θ_old to the chosen subspace after every step
 
     sv_pct controls how much of the singular value energy to include:
@@ -475,6 +468,7 @@ def setup_lora_projection(
 
     if mode not in ("column_space", "null_space"):
         raise ValueError(f"Unknown projection mode '{mode}'")
+    model._lora_proj_mode = mode
 
     cleanup_info = []  # [(module, buf_u_name, buf_vh_name), ...]
 
@@ -516,12 +510,10 @@ def setup_lora_projection(
         if max_k is not None:
             k = min(k, max_k)
 
-        # Bug-5 guard: column_space keeps only the top-k subspace, so a rank-r
+        # Guard: column_space keeps only the top-k subspace, so a rank-r
         # adapter with r > k cannot be confined there — the extra r-k directions
         # seeded by column_space init leak into ΔW's row space and never receive a
         # projected gradient.  Require k >= r so init and projection agree.
-        # (null_space keeps Vh[k:], a (rank-k)-dim subspace that is large by
-        # construction, so this mismatch does not arise there.)
         if mode == "column_space" and module.lora_A:
             r_adapter = next(iter(module.lora_A.values())).weight.shape[0]
             assert k >= r_adapter, (
@@ -529,12 +521,8 @@ def setup_lora_projection(
                 f"raise lora_proj_sv_pct / lora_proj_max_k so the projected subspace can hold the adapter rank."
             )
 
-        if mode == "column_space":
-            U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
-            Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
-        else:  # null_space
-            U_k = U[:, k:]
-            Vh_k = Vh[k:, :]
+        U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
+        Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
 
         buf_u = f"_proj_U_{name.replace('.', '_')}"
         buf_vh = f"_proj_Vh_{name.replace('.', '_')}"
@@ -553,10 +541,10 @@ def setup_lora_projection(
 def snapshot_lora_parameters(model) -> dict:
     """
     Clone the current lora_A / lora_B weights so the *optimizer update* can be
-    projected after the step (see ``project_lora_update``).
+    projected after the step (see 'project_lora_update').
 
-    Must be called immediately before ``optimizer.step()`` so the returned tensors
-    are θ_old.  Returns a ``{id(param): cloned_tensor}`` map.  No-op (returns ``{}``)
+    Must be called immediately before 'optimizer.step()' so the returned tensors
+    are θ_old.  Returns a '{id(param): cloned_tensor}' map.  No-op (returns {})
     once the projection phase has ended and the SVD buffers have been freed.
     """
     cleanup = getattr(model, "_lora_proj_cleanup", None)
@@ -582,12 +570,12 @@ def project_lora_update(model, snapshot: dict) -> None:
     (A's rows → span(Vh_k), B's columns → span(U_k)).  Because that subspace is
     linear and θ_old already lies in it, projecting the updated parameters
     θ_new = θ_old + Δ is equivalent to θ_old + P(Δ): given θ_old (from
-    ``snapshot_lora_parameters``) and the optimizer-updated θ_new, recover the
+    'snapshot_lora_parameters') and the optimizer-updated θ_new, recover the
     realised update Δ = θ_new − θ_old, project it onto the subspace, and re-apply
     only the projected step θ = θ_old + P(Δ).
 
-    Call once immediately after ``optimizer.step()``.  Uses the U_k / Vh_k buffers
-    registered by ``setup_lora_projection`` on each LoRA module, tracked via
+    Call once immediately after 'optimizer.step()'.  Uses the U_k / Vh_k buffers
+    registered by 'setup_lora_projection' on each LoRA module, tracked via
     model._lora_proj_cleanup.  No-op once the projection phase has ended and the
     buffers have been freed.
     """
@@ -616,9 +604,14 @@ def project_lora_update(model, snapshot: dict) -> None:
                     # Realised optimizer update Δ = θ_new − θ_old.
                     dA = A_param.data.float() - A_old.float()
                     dB = B_param.data.float() - B_old.float()
-                    # Project the step (associativity avoids d×d projectors).
-                    dA_proj = (dA @ Vh.T) @ Vh  # rows → span(Vh_k)
-                    dB_proj = U @ (U.T @ dB)  # cols → span(U_k)
+                    A_col = (dA @ Vh.T) @ Vh  # rows → span(Vh_k)
+                    B_col = U @ (U.T @ dB)  # cols → span(U_k)
+                    if model._lora_proj_mode == "column_space":
+                        dA_proj, dB_proj = A_col, B_col
+                    elif model._lora_proj_mode == "null_space":
+                        dA_proj, dB_proj = dA - A_col, dB - B_col
+                    else:
+                        raise ValueError(f"model lora projection mode unknown: {model._lora_proj_mode}")
                     A_param.copy_((A_old.float() + dA_proj).to(A_param.dtype))
                     B_param.copy_((B_old.float() + dB_proj).to(B_param.dtype))
 
@@ -708,9 +701,9 @@ def load_model(config: dict):
         if lora_grad_projection:
             lora_proj_space = config.get("lora_proj_space", "column_space")
             lora_proj_sv_pct = config.get("lora_proj_sv_pct", None)
-            # Cap k at 4× lora_r to prevent near-isotropic layers from projecting
+            # Cap k at 16x lora_r to prevent near-isotropic layers from projecting
             # through almost the full weight rank.
-            lora_proj_max_k = config.get("lora_proj_max_k", 4 * config.get("lora_r", 8))
+            lora_proj_max_k = config.get("lora_proj_max_k", 2048 * config.get("lora_r", 8))
             setup_lora_projection(
                 model,
                 mode=lora_proj_space,

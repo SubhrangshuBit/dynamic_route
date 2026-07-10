@@ -1,19 +1,14 @@
 #!/bin/bash
 # Usage: bash scripts/EVAL_MERGE_JOBS.sh
 # Submits merge-evaluation jobs for all (experiment × seed × algorithm × dataset).
-# Each job merges the three per-seed LoRA adapters inline (via evaluate_merged.py),
-# then evaluates on one test dataset.
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-# ── Submission helper ─────────────────────────────────────────────────────────
-# submit_merge <exp> <algo> <eval_ds> <seed> <lora_path1> <lora_path2> <lora_path3>
 submit_merge() {
     local exp="$1" algo="$2" eval_ds="$3" seed="$4"
     shift 4
     local lora_paths_str="$*"
-
     local job_name="EM_${exp}_${algo}_${eval_ds}_seed${seed}"
     local log_dir="logs/${exp}/merged/${eval_ds}"
     local result_dir="results/${exp}/merged/seed${seed}/"
@@ -81,9 +76,9 @@ EOF
     echo "Submitted: $job_name"
 }
 
-# ── Adapter paths per experiment × seed ──────────────────────────────────────
+# ==== Adapter paths per experiment × seed ==== #
 # Ours
-EXP_E="GRAM_K5"
+EXP_E="GRAM_L5"
 EXP_E_seed0=(
     "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed0/checkpoint-340"
     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed0/checkpoint-440"
@@ -137,6 +132,7 @@ ALL_seed123=(
     "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed123/checkpoint-560"
     "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed123/checkpoint-360"
 )
+
 # Baseline-II
 LLORA="Linear_LoRA"
 LLORA_seed0=(
@@ -165,11 +161,12 @@ LLORA_seed123=(
     "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed123/checkpoint-180"
 )
 
-# ── Submit jobs ───────────────────────────────────────────────────────────────
+# ==== Submission helper ==== #
+# submit_merge <exp> <algo> <eval_ds> <seed> <lora_path1> <lora_path2> <lora_path3>
 DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy) # WhiteMatterHyperintensity
 ALGORITHMS=(linear)
 
-# experiment_E_PGDSteps
+# Ours
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
         submit_merge "${EXP_E}" "$algo" "$ds" 0   "${EXP_E_seed0[@]}"
@@ -180,7 +177,7 @@ for algo in "${ALGORITHMS[@]}"; do
     done
 done
 
-# ALL_LORA
+# Baseline-I: All layers LoRA
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
         submit_merge "${ALL}" "$algo" "$ds" 0   "${ALL_seed0[@]}"
@@ -191,7 +188,7 @@ for algo in "${ALGORITHMS[@]}"; do
     done
 done
 
-# Linear_LoRA
+# Baseline-II: All layers linearized LoRA
 for algo in "${ALGORITHMS[@]}"; do
     for ds in "${DATASETS[@]}"; do
         submit_merge "${LLORA}" "$algo" "$ds" 0   "${LLORA_seed0[@]}"

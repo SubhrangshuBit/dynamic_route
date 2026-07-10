@@ -6,14 +6,8 @@
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-# ── Submission helper ─────────────────────────────────────────────────────────
-# submit <experiment> <dataset> [<checkpoint>]
-#   experiment : "zero_shot" | "experiment_A" | "experiment_B"
-#   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
-#   checkpoint : checkpoint-100 | checkpoint-200 | checkpoint-300  (omit for zero-shot)
 submit() {
     local exp="$1" ds="$2" ckpt="${3:-}" seed="${4:-42}"
-
     local job_name="EV_${exp}_${ds}${ckpt:+_${ckpt}}_seed${seed}"
     local log_dir="logs/${exp}/${ds}/seed${seed}/"
     local result_dir="results/${exp}/${ds}/seed${seed}/"
@@ -86,12 +80,16 @@ EOF
     echo "Submitted: $job_name"
 }
 
-# ── Zero-shot (no LoRA) ───────────────────────────────────────────────────────
+# ==== Zero-shot (no LoRA) ==== #
 # for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
     # submit "zero_shot" "$ds"
 # done
 
-# == Checkpoint JOBS ========================================================
+# ==== Checkpoint JOBS ==== #
+# submit <experiment> <dataset> [<checkpoint>]
+#   experiment : "zero_shot" | "experiment_A" | "experiment_B"
+#   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
+#   checkpoint : checkpoint-100 | checkpoint-200 | checkpoint-300  (omit for zero-shot)
 experiment_name="test"
 submit "${experiment_name}" "test" "checkpoint-" 0
 submit "${experiment_name}" "test" "checkpoint-" 1

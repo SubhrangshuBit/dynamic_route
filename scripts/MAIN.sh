@@ -1,15 +1,12 @@
 #!/bin/bash -l
 # scripts/MAIN.sh — Submit training jobs across multiple seeds.
-# Usage: bash scripts/MAIN.sh
-# Each seed × dataset combination is an independent qsub job with its own
-# save/log/result directories (isolated via --seed passed to main.py).
+# Each seed x dataset combination is an independent qsub job with its own
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 submit() {
     local exp="$1" ds="$2" seed="$3"
-
     local job_name="TR_${exp}_${ds}_seed${seed}"
     local log_dir="logs/${exp}/${ds}/seed${seed}"
     mkdir -p "$log_dir"
@@ -35,18 +32,18 @@ module load openmpi
 module load uv
 source dymerge/bin/activate
 
-export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data # NLTK data
-export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface # Hugging Face home
-export TRANSFORMERS_CACHE=\$HF_HOME/transformers # Transformers cache
-export HF_DATASETS_CACHE=\$HF_HOME/datasets # Hugging Face datasets cache
-export VLLM_CACHE_ROOT=/projectnb/vkolagrp/\$USER/.cache/vllm_cache # vLLM cache
-export TRITON_CACHE_DIR=/projectnb/vkolagrp/\$USER/triton/.triton # Triton cache
-export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/\$USER/.cache # Torch compile cache
-export TORCH_DISTRIBUTED_DEBUG=DETAIL # Torch distributed debug
-export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json" # Torch elastic error file
-export TOKENIZERS_PARALLELISM=false # Disable tokenizer parallelism
-export PYTORCH_ALLOC_CONF=expandable_segments:True # Reduce memory fragmentation
-export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH # MPI shared libraries for DeepSpeed
+export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data            # NLTK data
+export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface                   # Hugging Face home
+export TRANSFORMERS_CACHE=\$HF_HOME/transformers                        # Transformers cache
+export HF_DATASETS_CACHE=\$HF_HOME/datasets                             # Hugging Face datasets cache
+export VLLM_CACHE_ROOT=/projectnb/vkolagrp/\$USER/.cache/vllm_cache     # vLLM cache
+export TRITON_CACHE_DIR=/projectnb/vkolagrp/\$USER/triton/.triton       # Triton cache
+export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/\$USER/.cache        # Torch compile cache
+export TORCH_DISTRIBUTED_DEBUG=DETAIL                                   # Torch distributed debug
+export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json"          # Torch elastic error file
+export TOKENIZERS_PARALLELISM=false                                     # Disable tokenizer parallelism
+export PYTORCH_ALLOC_CONF=expandable_segments:True                      # Reduce memory fragmentation
+export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 
 NUM_GPUS=\$(echo "\$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
@@ -60,15 +57,14 @@ accelerate launch \\
   main.py \\
     --seed ${seed}
 EOF
-
     echo "Submitted: $job_name (seed=${seed})"
 }
 
-# == Submit across 5 seeds =====================================================
+# ==== Submit across 3 seeds ==== #
 # submit <experiment_base> <dataset> <seed>
-#   experiment_base : base name without _SEEDxxx suffix (main.py appends it)
-#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy
+#   experiment_base : base experiment name
+#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | WhiteMatterHyperintensity
 #   seed            : integer seed
-for seed in 0 1 7 42 123; do
+for seed in 0 1 7; do
     submit "test" "test" "$seed"
 done
