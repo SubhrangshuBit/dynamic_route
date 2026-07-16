@@ -83,25 +83,21 @@ def seed_everything(seed: int = 42) -> None:
 # =============================================================================
 
 
-def load_dataset(path: str, config, processor, augment: bool = False):
-    """Load a RadiologyDataset from a JSON file or directory of JSONs, wrapped in MRIVideoDataset.
-
-    augment enables train-time volume augmentation (keep False for val/test).
-    """
+def load_dataset(path: str, config, processor):
+    """Load a RadiologyDataset from a JSON file or directory of JSONs, wrapped in MRIVideoDataset."""
     from lib.dataset import RadiologyDataset
     from lib.trainer import MRIVideoDataset
 
-    aug_params = config.get("augment_params")
     if os.path.isdir(path):
         import glob
 
         json_paths = sorted(glob.glob(os.path.join(path, "*.json")))
         if not json_paths:
             raise FileNotFoundError(f"No JSON files found under {path}")
-        raw = RadiologyDataset(file_path=json_paths, augment=augment, aug_params=aug_params)
+        raw = RadiologyDataset(file_path=json_paths)
     else:
-        raw = RadiologyDataset(file_path=path, augment=augment, aug_params=aug_params)
-    print(f"Loaded {len(raw)} samples from {path}" + ("  [augmented]" if augment else ""))
+        raw = RadiologyDataset(file_path=path)
+    print(f"Loaded {len(raw)} samples from {path}")
     return MRIVideoDataset(raw, config, processor)
 
 

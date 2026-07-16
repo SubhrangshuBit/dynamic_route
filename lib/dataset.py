@@ -9,7 +9,6 @@ mostly-uppercase reports.
 """
 
 import json
-import math
 import os
 import re
 from typing import List, Tuple, Union
@@ -17,8 +16,6 @@ from collections import Counter
 
 import nibabel as nib
 import numpy as np
-import torch
-import torch.nn.functional as F
 from PIL import Image
 from torch.utils.data import Dataset
 
@@ -217,90 +214,12 @@ def pad_slice_to_square(slice2d: np.ndarray, pad_value: float = 0) -> np.ndarray
 
 
 # =============================================================================
-# Volume augmentation (train-time, torch-only)
-# =============================================================================
-
-# Default magnitudes; override per-dataset via RadiologyDataset(aug_params=...).
-_DEFAULT_AUG_PARAMS = {
-    "p_flip": 0.5,                # probability of left-right flip
-    "max_rotation": 10.0,         # rotation degrees, sampled uniform(-x, x)
-    "max_translate": 0.06,        # translation as fraction of H/W, uniform(-x, x)
-    "scale_range": (0.92, 1.08),  # random isotropic zoom
-    "contrast": 0.15,             # multiplicative contrast, scale ~ U(1-x, 1+x)
-    "gamma": 0.15,                # gamma jitter, gamma ~ U(1-x, 1+x)
-    "noise_std": 6.0,             # gaussian noise std on the [0,255] scale
-}
-
-
-def augment_volume(volume: np.ndarray, params: dict) -> np.ndarray:
-    """
-    Apply a random, volume-consistent augmentation to a normalized MRI volume.
-
-    The *same* geometric and intensity transform is drawn once and applied to
-    every slice of the volume, so the spatial coherence across slices is
-    preserved (the slices are later shown to the model as an ordered video).
-    Runs entirely in torch.  Expects and returns a float array shaped (H, W, D)
-    with values in [0, 255].
-
-    Geometric ops run before intensity ops.  Intensity ops are multiplicative or
-    foreground-masked so background zeros stay zero — the downstream black-slice
-    filter (``is_black_slice``) therefore keeps working after augmentation.
-    """
-    H, W, D = volume.shape
-    x = torch.from_numpy(np.ascontiguousarray(volume)).float()  # (H, W, D)
-    x = x.permute(2, 0, 1).unsqueeze(1)                         # (D, 1, H, W)
-
-    # --- Geometric: left-right flip (W axis) ---
-    if torch.rand(()) < params.get("p_flip", 0.0):
-        x = torch.flip(x, dims=[-1])
-
-    # --- Geometric: shared rotation + zoom + translation via affine grid ---
-    max_rot = params.get("max_rotation", 0.0)
-    scale_lo, scale_hi = params.get("scale_range", (1.0, 1.0))
-    max_t = params.get("max_translate", 0.0)
-    if max_rot > 0 or scale_lo != 1.0 or scale_hi != 1.0 or max_t > 0:
-        angle = (torch.rand(()) * 2 - 1) * max_rot * (math.pi / 180.0)
-        scale = torch.empty(()).uniform_(scale_lo, scale_hi)
-        tx = (torch.rand(()) * 2 - 1) * max_t
-        ty = (torch.rand(()) * 2 - 1) * max_t
-        cos, sin = torch.cos(angle), torch.sin(angle)
-        # 2x3 affine in normalized [-1,1] grid coords; dividing by scale zooms in.
-        theta = torch.tensor(
-            [[cos / scale, -sin / scale, tx], [sin / scale, cos / scale, ty]],
-            dtype=torch.float32,
-        ).unsqueeze(0).expand(D, 2, 3)
-        grid = F.affine_grid(theta, size=(D, 1, H, W), align_corners=False)
-        x = F.grid_sample(x, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
-
-    # --- Intensity: contrast (multiplicative, keeps 0 -> 0) ---
-    contrast = params.get("contrast", 0.0)
-    if contrast > 0:
-        x = x * torch.empty(()).uniform_(1 - contrast, 1 + contrast)
-
-    # --- Intensity: gamma on [0,1] (keeps 0 -> 0) ---
-    gamma = params.get("gamma", 0.0)
-    if gamma > 0:
-        g = torch.empty(()).uniform_(1 - gamma, 1 + gamma).clamp(min=0.1)
-        x = 255.0 * (x.clamp(0, 255) / 255.0).pow(g)
-
-    # --- Intensity: gaussian noise on the foreground only (background stays black) ---
-    noise_std = params.get("noise_std", 0.0)
-    if noise_std > 0:
-        x = x + torch.randn_like(x) * noise_std * (x > 1.0)
-
-    x = x.clamp(0, 255).squeeze(1).permute(1, 2, 0).contiguous()  # (H, W, D)
-    return x.numpy()
-
-
-# =============================================================================
 # Image aggregation (NIfTI → list of PIL)
 # =============================================================================
 
 
 def aggregate_images(
     file_list: List[str],
-    augment: bool = False,
-    aug_params: dict | None = None,
 ) -> List[Image.Image]:
     """
     Load one or more NIfTI files and return a single list of PIL Images (one per
@@ -312,14 +231,10 @@ def aggregate_images(
 
     Args:
         file_list: Paths to NIfTI files (e.g. one path per modality file).
-        augment: If True, apply a random volume-consistent augmentation (train
-            only — see ``augment_volume``) after normalization.
-        aug_params: Augmentation magnitudes; defaults to ``_DEFAULT_AUG_PARAMS``.
 
     Returns:
         List of PIL.Image (RGB not required; grayscale images).
     """
-    aug_params = aug_params or _DEFAULT_AUG_PARAMS
     images = []
     black_slice_numbers = {}
     for path in file_list:
@@ -346,11 +261,6 @@ def aggregate_images(
                 img = 255 * (img - img_min) / (img_max - img_min)
             else:
                 img = img * 0
-
-            # Train-time augmentation: one random transform shared across all
-            # slices of this volume (keeps slice ordering coherent).
-            if augment:
-                img = augment_volume(img, aug_params)
 
             for k in range(img.shape[-1]):
                 slice_ = img[..., k].astype(np.uint8)
@@ -427,8 +337,6 @@ class RadiologyDataset(Dataset):
     def __init__(
         self,
         file_path: Union[str, List[str]],
-        augment: bool = False,
-        aug_params: dict | None = None,
     ):
         """
         Load and filter records from one or more JSON files.
@@ -437,13 +345,7 @@ class RadiologyDataset(Dataset):
             file_path: Single path to a JSON file, or list of paths. Each JSON
                 should be a list of record dicts with ID, conversations, QAs,
                 3Dimage, modality_map.
-            augment: If True, apply random train-time augmentation to each loaded
-                volume (set False for val/test).
-            aug_params: Optional overrides merged over ``_DEFAULT_AUG_PARAMS``.
         """
-        self.augment = augment
-        self.aug_params = {**_DEFAULT_AUG_PARAMS, **(aug_params or {})}
-
         # Define all possible modalities once
         self.ALL_MODALITIES = [
             "T1",
@@ -473,6 +375,7 @@ class RadiologyDataset(Dataset):
         answer_counter = Counter()
         self.sample_labels: List[Union[str, None]] = []
         self.path_labels: List[Union[str, None]] = []
+        self._has_normal_field = False
         skipped = set()
         for idx, record in enumerate(self.all_data):
             record_id = record["ID"]
@@ -487,7 +390,16 @@ class RadiologyDataset(Dataset):
             self.data.append(record)
 
             # Collect labels without triggering expensive NIfTI loading.
+            if "NORMAL" in record:
+                self._has_normal_field = True
             self.path_labels.append("Normal" if record.get("NORMAL") == "Normal" else "Abnormal")
+
+        # Datasets with no NORMAL/Abnormal annotation (e.g. clinical-cohort QA) carry
+        # no absolute clinical label.  Drop path_labels entirely so the trainer selects
+        # on eval_accuracy (not clinical MCC, which is degenerate on a single class) and
+        # skips the Normal/Abnormal weighted sampler.
+        if not self._has_normal_field:
+            self.path_labels = None
 
         print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
         if skipped:
@@ -512,7 +424,7 @@ class RadiologyDataset(Dataset):
         """Load NIfTIs for a modality and return list of volume (list of PIL) per file."""
         imgs = []
         for path in file_list:
-            vol_images, _ = aggregate_images([path], augment=self.augment, aug_params=self.aug_params)
+            vol_images, _ = aggregate_images([path])
             if vol_images:
                 imgs.append(vol_images)
         return imgs
@@ -523,7 +435,8 @@ class RadiologyDataset(Dataset):
         clinical_context, qa (with Question, Answer, etc.).
         """
         row = self.data[idx]
-        patient_id = row["NACCID"]
+        # Clinical-cohort records have no NACCID; fall back to the study-level ID.
+        patient_id = row.get("NACCID", row["ID"])
         patient_identifier = row["ID"]
         # ---------- Build modality → files ----------
         modality_map = self._build_modality_map(row.get("modality_map", {}))

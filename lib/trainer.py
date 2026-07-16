@@ -5,6 +5,7 @@ for vision-language QA fine-tuning.
 """
 
 import gc
+import glob
 import os
 import re
 import shutil
@@ -12,12 +13,11 @@ import tempfile
 from collections import Counter
 
 import torch
-import torch.nn.functional as F
 from transformers.integrations import WandbCallback
 from torch.utils.data import Dataset, WeightedRandomSampler
 from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
 
-from lib.model import snapshot_lora_parameters, project_lora_update
+from lib.model import snapshot_lora_parameters, project_lora_update, lora_subspace_penalty
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 from utils.io import (
     get_assistant_marker_variants,
@@ -36,33 +36,6 @@ def _maybe_gc_and_empty_cuda():
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-
-
-def _compute_focal_loss(logits: torch.Tensor, labels: torch.Tensor, gamma: float) -> torch.Tensor:
-    """
-    Focal cross-entropy loss (Lin et al. 2017).
-
-    Down-weights easy (high-confidence) tokens and focuses gradient on hard
-    examples, which helps when the model confidently memorises the majority
-    class.  gamma=0 reduces to standard cross-entropy.
-
-    Reuses the logit tensor already materialised by the model forward pass so
-    there is no additional memory overhead beyond a single (B*(T-1),) float
-    tensor for the per-token CE values.
-
-    Args:
-        logits: (B, T, V) model output logits (bfloat16 / float32).
-        labels: (B, T) token labels with -100 for ignored positions.
-        gamma:  Focusing parameter ≥ 0.  Typical values: 0.5–2.0.
-    """
-    B, T, V = logits.shape
-    shift_logits = logits[..., :-1, :].contiguous().view(-1, V)  # (B*(T-1), V)
-    shift_labels = labels[..., 1:].contiguous().view(-1)  # (B*(T-1),)
-    ce = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100, reduction="none")
-    p_t = torch.exp(-ce)  # confidence on correct token
-    focal_weight = (1.0 - p_t) ** gamma
-    valid = (shift_labels != -100).float()
-    return (focal_weight * ce * valid).sum() / valid.sum().clamp(min=1)
 
 
 # =============================================================================
@@ -311,14 +284,15 @@ class _LoraProjectionPhaseCallback(TrainerCallback):
         if self._removed or self._proj_steps is None or state.global_step < self._proj_steps:
             return
 
-        # Free the SVD projection buffers that were registered on each LoRA
-        # module.  Without this they stay in GPU memory for the rest of training.
+        # Drop the (CPU-resident) SVD projection tensors held as plain attributes
+        # on each LoRA module (see setup_lora_projection) so they are released once
+        # the projected phase ends.
         model = kwargs.get("model")
         if model is not None:
             for module, buf_u, buf_vh in getattr(model, "_lora_proj_cleanup", []):
                 for buf_name in (buf_u, buf_vh):
-                    module._buffers.pop(buf_name, None)
-                    module._non_persistent_buffers_set.discard(buf_name)
+                    if hasattr(module, buf_name):
+                        delattr(module, buf_name)
             model._lora_proj_cleanup = []
 
         self._removed = True
@@ -331,56 +305,73 @@ class _LoraProjectionPhaseCallback(TrainerCallback):
 # =============================================================================
 
 
-class _TopKCheckpointCallback(TrainerCallback):
+class _CheckpointRetentionCallback(TrainerCallback):
     """
-    Keep only the top-k checkpoints ranked by an evaluation metric.
+    Retain a bounded set of checkpoints after each save, deleting the rest.
 
-    The HuggingFace Trainer's built-in save_total_limit retains the *most
-    recent* N checkpoints (plus the current best). This callback instead
-    retains the *best-scoring* k checkpoints and deletes every checkpoint
-    that falls outside that set immediately after it is saved.
+    strategy="last"  keeps the k most-recent checkpoints (by step).  This is what
+                     last-k checkpoint averaging ("soup") needs and is more robust
+                     than argmax selection on a noisy small-val metric.
+    strategy="best"  keeps the k best-scoring checkpoints by ``metric_name``.
 
-    The current best_model_checkpoint (tracked by the Trainer for
-    load_best_model_at_end) is never deleted even if it somehow ends up
-    outside the top-k window, because by definition the top-1 entry is
-    always the best.
+    In both modes the Trainer's current best_model_checkpoint is always protected
+    so load_best_model_at_end can still find it, even if it falls outside the
+    window (so up to k+1 dirs may remain when the best is older than the last-k).
     """
 
-    def __init__(self, metric_name: str, k: int = 3, greater_is_better: bool = True):
+    def __init__(
+        self,
+        k: int = 3,
+        strategy: str = "last",
+        metric_name: str | None = None,
+        greater_is_better: bool = True,
+    ):
+        self.k = max(1, int(k))
+        self.strategy = strategy
         self.metric_name = metric_name
-        self.k = k
         self.greater_is_better = greater_is_better
-        self._tracked: list = []  # [(score, checkpoint_path), ...]
+
+    def _numeric_checkpoints(self, output_dir: str) -> list:
+        ckpts = [
+            d
+            for d in glob.glob(os.path.join(output_dir, "checkpoint-*"))
+            if os.path.isdir(d) and os.path.basename(d).split("-")[-1].isdigit()
+        ]
+        return sorted(ckpts, key=lambda p: int(os.path.basename(p).split("-")[-1]))
+
+    def _best_k(self, ckpts: list, state) -> list:
+        metric_by_step = {
+            int(e["step"]): e[self.metric_name] for e in state.log_history if self.metric_name in e and "step" in e
+        }
+        ranked = sorted(
+            ckpts,
+            key=lambda p: metric_by_step.get(int(os.path.basename(p).split("-")[-1]), float("-inf")),
+            reverse=self.greater_is_better,
+        )
+        return ranked[: self.k]
 
     def on_save(self, args, state, control, **kwargs):
         if not state.is_world_process_zero:
             return
 
-        # Find the most recent eval log entry that contains the metric.
-        metric_val = None
-        for entry in reversed(state.log_history):
-            if self.metric_name in entry:
-                metric_val = entry[self.metric_name]
-                break
-        if metric_val is None:
+        ckpts = self._numeric_checkpoints(args.output_dir)
+        if len(ckpts) <= self.k:
             return
 
-        ckpt_path = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
-        if not os.path.isdir(ckpt_path):
-            return
+        if self.strategy == "best" and self.metric_name:
+            keep = set(self._best_k(ckpts, state))
+        else:
+            keep = set(ckpts[-self.k :])  # k most recent by step
 
-        self._tracked.append((metric_val, ckpt_path))
-        # Sort best-first.
-        self._tracked.sort(key=lambda x: x[0], reverse=self.greater_is_better)
+        # Always protect the Trainer's best checkpoint (load_best_model_at_end).
+        if state.best_model_checkpoint:
+            keep.add(state.best_model_checkpoint)
+        keep_abs = {os.path.abspath(p) for p in keep}
 
-        while len(self._tracked) > self.k:
-            score, worst_path = self._tracked.pop()
-            if os.path.isdir(worst_path):
-                shutil.rmtree(worst_path)
-                print(
-                    f"[TopKCheckpoint] Removed {os.path.basename(worst_path)}"
-                    f" (score={score:.4f}, outside top-{self.k} for {self.metric_name})"
-                )
+        for c in ckpts:
+            if os.path.abspath(c) not in keep_abs:
+                shutil.rmtree(c, ignore_errors=True)
+                print(f"[ckpt-retention] Removed {os.path.basename(c)} " f"(keep {self.strategy}-{self.k} + best)")
 
 
 # =============================================================================
@@ -459,18 +450,26 @@ def trainer_loader(
 
     if labels is None:
         labels = getattr(dataset, "path_labels", None)
-    answer_options = tuple(config.get("answer_options", ["Normal", "Abnormal"]))
 
-    # When use_multitask is set, compute inverse-frequency weights independently
-    # per task so tasks with different Normal/Abnormal ratios don't crowd out each
-    # other in the sampler.  Falls back to global weighting for single-task runs.
-    if config.get("use_multitask", False) and getattr(dataset, "task_path_labels", None):
-        sample_weights = []
-        for task_labels in dataset.task_path_labels:
-            _, task_w = build_class_weights(task_labels, answer_options=answer_options)
-            sample_weights.extend(task_w)
-    else:
-        _, sample_weights = build_class_weights(labels, answer_options=answer_options)
+    answer_options = config.get("answer_options", ["Normal", "Abnormal"])
+    # Build weighted class sampler for path labels/answer options
+    if answer_options != "None":
+        answer_options = tuple(answer_options)
+        print(f"Answer options for pathology labels: {answer_options}")
+        # When use_multitask is set, compute inverse-frequency weights independently
+        # per task so tasks with different Normal/Abnormal ratios don't crowd out each
+        # other in the sampler.  Falls back to global weighting for single-task runs.
+        if config.get("use_multitask", False) and getattr(dataset, "task_path_labels", None):
+            sample_weights = []
+            for task_labels in dataset.task_path_labels:
+                _, task_w = build_class_weights(
+                    task_labels, answer_options=answer_options, t=config.get("class_weight_temp", 1)
+                )
+                sample_weights.extend(task_w)
+        else:
+            _, sample_weights = build_class_weights(
+                labels, answer_options=answer_options, t=config.get("class_weight_temp", 1)
+            )
     # Draw more samples per epoch than the dataset size so the undersampled
     # majority class still gets broad coverage while the minority is oversampled.
     oversample_factor = config.get("sampler_oversample_factor", 2.0)
@@ -480,11 +479,20 @@ def trainer_loader(
     class QATrainer(Trainer):
         """Trainer with GPU cleanup, QA eval metrics, and filtered W&B logging."""
 
-        def __init__(self, *args, sampler=None, pad_token_id=None, focal_gamma=0.0, **kwargs):
+        def __init__(
+            self,
+            *args,
+            sampler=None,
+            pad_token_id=None,
+            proj_penalty_weight=0.0,
+            proj_penalty_normalize=True,
+            **kwargs,
+        ):
             super().__init__(*args, **kwargs)
             self._sampler = sampler
             self._pad_token_id = pad_token_id
-            self._focal_gamma = focal_gamma
+            self._proj_penalty_weight = proj_penalty_weight
+            self._proj_penalty_normalize = proj_penalty_normalize
             self._eval_preds: list = []
             self._eval_labels: list = []
             self._eval_qtypes: list = []
@@ -569,13 +577,19 @@ def trainer_loader(
 
             try:
                 outputs = model(**inputs)
-                # Focal loss focuses gradient on hard/uncertain tokens, reducing the
-                # model's ability to coast on majority-class shortcuts.  Falls back to
-                # the model's standard CE loss when focal_gamma == 0 (default).
-                if self._focal_gamma > 0 and outputs.logits is not None and inputs.get("labels") is not None:
-                    loss = _compute_focal_loss(outputs.logits, inputs["labels"], self._focal_gamma)
-                else:
-                    loss = outputs.loss
+                loss = outputs.loss
+                # Soft subspace-alignment penalty (see lib.model.lora_subspace_penalty).
+                if self._proj_penalty_weight > 0:
+                    pen = lora_subspace_penalty(self.model, normalize=self._proj_penalty_normalize)
+                    loss = loss + self._proj_penalty_weight * pen.to(loss.dtype)
+                    if self.state.global_step % self.args.logging_steps == 0 and (self.args.local_rank in (-1, 0)):
+                        print(f"[LoRA proj] step {self.state.global_step}: subspace_penalty={float(pen.detach()):.4f}")
+                        try:
+                            import wandb
+
+                            wandb.log({"train/subspace_penalty": float(pen.detach())}, step=self.state.global_step)
+                        except Exception:
+                            pass
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
                 seq_len = inputs["input_ids"].shape[-1]
@@ -670,6 +684,7 @@ def trainer_loader(
                     metrics["eval_clinical_balanced_accuracy"] = clinical["balanced_accuracy"]
                     metrics["eval_abnormal_accuracy"] = clinical["abnormal_accuracy"]
                     metrics["eval_normal_accuracy"] = clinical["normal_accuracy"]
+                    metrics["eval_clinical_mcc"] = clinical.get("mcc", 0.0)
             _maybe_gc_and_empty_cuda()
             return metrics
 
@@ -677,9 +692,10 @@ def trainer_loader(
     output_dir = os.path.join(base_output_dir, fold_tag) if fold_tag else base_output_dir
     has_eval = eval_dataset is not None
     # Clinical metrics are available when path_labels exist (used for weighted sampling).
-    # Prefer balanced_accuracy as the best-model criterion; fall back to eval_accuracy.
     has_clinical = labels is not None and has_eval
-    best_metric = "eval_clinical_balanced_accuracy" if has_clinical else ("eval_accuracy" if has_eval else None)
+    # Select on MCC: collapse-robust (~0 when the model predicts one class) and less
+    # noisy than balanced-accuracy on tiny abnormal counts; falls back to accuracy.
+    best_metric = "eval_clinical_mcc" if has_clinical else ("eval_macro_f1" if has_eval else None)
 
     training_args = TrainingArguments(
         output_dir=output_dir,
@@ -703,10 +719,9 @@ def trainer_loader(
         save_steps=config.get("save_steps"),
         save_strategy=config.get("save_strategy"),
         save_only_model=config.get("save_only_model"),
-        # save_total_limit is intentionally omitted here; _TopKCheckpointCallback
-        # manages retention of the best-k checkpoints and deletes the rest
-        # immediately after each save.  The Trainer's own limit would instead
-        # keep the most-recent N, which is the wrong ordering criterion.
+        # save_total_limit is intentionally omitted here; _CheckpointRetentionCallback
+        # manages retention (default: the most-recent k checkpoints for last-k
+        # averaging, plus the current best) and deletes the rest after each save.
         eval_strategy="steps" if has_eval else "no",
         # Align eval cadence with save cadence so every saved checkpoint has a
         # corresponding eval metric.
@@ -727,30 +742,32 @@ def trainer_loader(
     if config.get("use_lora", False):
         model.enable_input_require_grads()
 
-    # Focal loss: gamma=0 → standard CE (off by default).  Enable via
-    # focal_loss: True + focal_gamma: 2.0 in train_config.yml.
-    focal_gamma = config.get("focal_gamma", 0.0) if config.get("focal_loss", False) else 0.0
-
     callbacks = [_FilteredWandbCallback()]
     if has_eval:
         early_stopping_patience = config.get("early_stopping_patience", 5)
         callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))
-        top_k = config.get("save_total_limit", 3)
         callbacks.append(
-            _TopKCheckpointCallback(
+            _CheckpointRetentionCallback(
+                k=config.get("save_total_limit", 3),
+                strategy=config.get("checkpoint_retention", "last"),
                 metric_name=best_metric,
-                k=top_k,
                 greater_is_better=True,
             )
         )
-    # Register the projection-phase callback whenever update projection is on.
-    # It projects the realised LoRA update onto the SVD subspace every step (exact
-    # confinement under AdamW); proj_steps=None means project for the whole run,
+
+    # Projects the realised LoRA update onto the SVD subspace every step through callback
     # while an integer ends the projected phase and frees the SVD buffers at that step.
     proj_steps = config.get("lora_grad_projection_steps", None)
-    if config.get("lora_grad_projection", False) and getattr(model, "_lora_proj_cleanup", None):
-        proj_steps_int = int(proj_steps) if proj_steps is not None else None
-        callbacks.append(_LoraProjectionPhaseCallback(proj_steps=proj_steps_int))
+    proj_mode = config.get("lora_proj_mode", "hard")
+    proj_penalty_weight = config.get("lora_proj_penalty_weight", 0.0) if proj_mode == "penalty" else 0.0
+    proj_penalty_normalize = config.get("lora_proj_penalty_normalize", True)
+    if (
+        config.get("lora_grad_projection", False)
+        and proj_mode == "hard"
+        and getattr(model, "_lora_proj_cleanup", None)
+    ):
+        proj_steps = config.get("lora_grad_projection_steps", None)
+        callbacks.append(_LoraProjectionPhaseCallback(proj_steps=int(proj_steps) if proj_steps is not None else None))
 
     return QATrainer(
         model=model,
@@ -762,5 +779,6 @@ def trainer_loader(
         sampler=sampler,
         processing_class=processor,
         pad_token_id=pad_token_id,
-        focal_gamma=focal_gamma,
+        proj_penalty_weight=proj_penalty_weight,
+        proj_penalty_normalize=proj_penalty_normalize,
     )

@@ -1,16 +1,15 @@
 # ==== Experiment ==== #
 seed: 42
-dataset_name: "test"
-experiment_name: "test"
+dataset_name: "LHMC"
+experiment_name: "ALL_LAYERS_SOFT_BAND_COL"
 
 # ==== Model ==== #
 model_id: "Qwen/Qwen3.5-4B"
 
 # LoRA (set use_lora: True to enable)
 use_lora: True
-# Default rank/alpha (used for vision encoder blocks)
-lora_r: 8
-lora_alpha: 16
+lora_r: 16
+lora_alpha: 32
 lora_dropout: 0.10
 
 # Per-module rank/alpha overrides (keys are regex patterns)
@@ -18,13 +17,28 @@ lora_rank_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 8
   '.*visual_merger\.mlp\..*': 8
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
-  # '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 
 lora_alpha_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 16
   '.*visual_merger\.mlp\..*': 16
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
-  # '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
+  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
+
+lora_target_modules:
+  - "visual.blocks.*.attn.qkv"
+  - "visual_merger.mlp.0"
+  - "visual_merger.mlp.2"
+  - "model.language_model.layers.*.self_attn.q_proj"
+  - "model.language_model.layers.*.self_attn.k_proj"
+  - "model.language_model.layers.*.self_attn.v_proj"
+  - "model.language_model.layers.*.self_attn.o_proj"
+  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
+  - "model.language_model.layers.*.linear_attn.out_proj"  
+
+# Optional: unfreeze vision components alongside LoRA
+train_vision_encoder: False
+train_vision_merger: False
 
 # Top-k layer selection for LoRA adapters
 #   "all"       – apply LoRA to every resolved target module (default).
@@ -35,31 +49,26 @@ lora_top_k: null
 lora_attr_path: "dataset/attributions/attr_results.pt"
 lora_init_mode: "default"            # omit or "default" for standard PEFT init
 
-# Projected gradient descent for the LoRA adapters.
-lora_grad_projection: true          # omit or false to skip update projection
-lora_proj_sv_pct: 0.10               # fraction of singular value energy explained by top-k vectors (null = all)
-lora_proj_space: "null_space"                # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_grad_projection_steps: null     # null = always project; N = project for first N steps, then standard GD
-
-lora_target_modules:
-  - "visual.blocks.*.attn.qkv"
-  - "visual_merger.mlp.0"
-  - "visual_merger.mlp.2"
-  - "model.language_model.layers.*.self_attn.q_proj"
-  - "model.language_model.layers.*.self_attn.k_proj"
-  - "model.language_model.layers.*.self_attn.v_proj"
-  - "model.language_model.layers.*.self_attn.o_proj"
-  # - "model.language_model.layers.*.linear_attn.in_proj_qkv"
-  # - "model.language_model.layers.*.linear_attn.out_proj"  
-
-# Optional: unfreeze vision components alongside LoRA
-train_vision_encoder: False
-train_vision_merger: False
+# Enforce subspace constraint
+lora_grad_projection: false           # omit or false to skip update projection
+lora_proj_mode: "penalty"             # "hard" = per-step projection | "penalty" = soft loss reg
+lora_proj_penalty_weight: 0.005       # beta; used when "penalty"
+lora_proj_penalty_normalize: true     # divide each layer term its max => per-layer fraction in [0, 1]
+lora_proj_task_partition: true        # true = give each task a disjoint slice of W0's singular basis
+lora_merge_task_set:                  # the a-prior set of tasks that will be merged
+  - LHMC
+  - BSH
+  - BMC
+lora_proj_reserve_top_m: 8            # reserve the top-m singular directions as shared "protected" space
+# NOTE — max_k sizes the kept subspace (and caps each task's band when task_partition=true).
+lora_proj_max_k: 1024                 # HIGH for column_space, LOW for null_space (see note above)
+lora_proj_space: "column_space"       # "column_space" (top-k) or "null_space" (complement of top-k)
+lora_grad_projection_steps: null      # null = always project; N = project for first N steps, then standard GD
 
 # ==== Dataset ==== #
-train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_train.json"
-test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
-val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_val.json"
+train_dataset_path: "dataset/clinicalqa/${dataset_name}/NACC_DATA_train.json"
+test_dataset_path:  "dataset/clinicalqa/${dataset_name}/NACC_DATA_test.json"
+val_dataset_path:   "dataset/clinicalqa/${dataset_name}/NACC_DATA_val.json"
 
 # Task
 task: "QA"
@@ -78,47 +87,30 @@ temporal_merge_size: 2   # Frame count must be divisible by this
 
 # ==== Training ==== #
 # Class labels used by the WeightedRandomSampler (must match RadiologyDataset.path_labels).
-answer_options: ["Normal", "Abnormal"]
+answer_options: None
 
 # WeightedRandomSampler draws (oversample_factor × dataset_size) samples per epoch.
 # >1 lets the undersampled majority class still get broad coverage while the
 # minority is oversampled.
-sampler_oversample_factor: 2.0
-
-# Train-time MRI augmentation (torch-only; applied per volume, never to val/test).
-# Adds variation so repeated minority-class draws aren't identical.  Set false to
-# disable; override individual magnitudes under augment_params.
-augment: true
-# augment_params:        # uncomment to override defaults in lib/dataset.py
-#   p_flip: 0.5
-#   max_rotation: 10.0
-#   max_translate: 0.06
-#   scale_range: [0.92, 1.08]
-#   contrast: 0.15
-#   gamma: 0.15
-#   noise_std: 6.0
-
-# Set focal_loss: True to enable; focal_gamma controls focus strength
-# (0 = standard CE, 2.0 = default focal).  Disabled by default.
-focal_loss: False
-focal_gamma: 2.0
+sampler_oversample_factor: 1.0
+class_weight_temp: 1.0
 
 train_batch_size: 1
 train_max_len: 16384
-num_training_epoch: 5
+num_training_epoch: 3
 dataloader_num_workers: 6
 attn_implementation: "flash_attention_2"
 
 # Optimizer
 optim: "adamw_torch"
-learning_rate: 0.00005
+learning_rate: 0.00003
 lr_scheduler_type: "cosine"
-warmup_ratio: 0.10
+warmup_ratio: 0.03
 weight_decay: 0.10
 max_grad_norm: 0.5
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
-early_stopping_patience: 7
+early_stopping_patience: 3
 
 # Precision (bf16 recommended)
 fp16: False
@@ -129,12 +121,13 @@ device_map: null  # must be null for multi-GPU DDP/DeepSpeed; "auto" causes devi
 
 # ==== Checkpointing & Logging ==== #
 save_strategy: "steps"
-save_steps: 20
+save_steps: 800
 save_total_limit: 3
 save_only_model: False
-logging_steps: 1
-log_save_platform: "wandb"
-wandb_project: "PAPER"
+checkpoint_retention: "best"
+logging_steps: 100
+log_save_platform: None
+wandb_project: "CLINICAL"
 wandb_run_name: "${dataset_name}_${experiment_name}"
 
 # Resume from checkpoint

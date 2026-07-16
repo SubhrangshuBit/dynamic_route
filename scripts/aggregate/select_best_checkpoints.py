@@ -36,7 +36,7 @@ EXPERIMENTS = {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },
-    "GRAM_K10_THETA": {
+    "ALL_LAYERS_SOFT_BAND_COL": {
         "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
         "seeds": [0, 1, 7, 42, 123],
     },

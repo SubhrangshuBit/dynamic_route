@@ -24,7 +24,7 @@ class MultitaskDataset(ConcatDataset):
 
 
 def load_multitask_dataset(
-    base_dir: str, split: str, config, processor, augment: bool = False
+    base_dir: str, split: str, config, processor
 ) -> MultitaskDataset:
     """
     Load NACC_DATA_{split}.json from task subdirectories under base_dir and
@@ -38,12 +38,10 @@ def load_multitask_dataset(
                 "multitask_tasks" (optional list of folder names) restricts
                 which tasks are loaded; omit or set to null to load all.
         processor: VLM processor (passed through to MRIVideoDataset).
-        augment: Enable train-time volume augmentation (keep False for val/test).
 
     Returns:
         MultitaskDataset combining all tasks for the given split.
     """
-    aug_params = config.get("augment_params")
     allowed = set(config.get("multitask_tasks") or [])
     task_dirs = sorted(
         d for d in os.listdir(base_dir)
@@ -56,7 +54,7 @@ def load_multitask_dataset(
         if not os.path.exists(json_path):
             print(f"[multitask] {task}: no {split} split found, skipping")
             continue
-        raw = RadiologyDataset(file_path=json_path, augment=augment, aug_params=aug_params)
+        raw = RadiologyDataset(file_path=json_path)
         ds = MRIVideoDataset(raw, config, processor)
         print(f"[multitask] {task}/{split}: {len(ds)} samples")
         datasets.append(ds)

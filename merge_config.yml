@@ -21,7 +21,7 @@ lora_path: [
 ]
 
 # Optional: merge multiple LoRA adapters (LINEAR / TIES / DARE-TIES)
-lora_merge_density: 0.2
+lora_merge_density: 1.0
 lora_merge_weights: [1.0, 1.0, 1.0]
 lora_merge_combination_type: "ties"
 

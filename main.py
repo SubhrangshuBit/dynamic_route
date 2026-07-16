@@ -24,22 +24,19 @@ def main(config):
     model, processor = load_model(config)
 
     use_multitask = config.get("use_multitask", False)
-    # Train-time augmentation adds variation, especially for the oversampled
-    # minority class; never applied to val/eval.
-    augment = config.get("augment", True)
 
     if use_multitask:
         from lib.multitask import load_multitask_dataset
 
         base_dir = config.get("multitask_base_dir", "dataset/naccqa")
         print(f"Multi-task training: loading all tasks from {base_dir}")
-        dataset = load_multitask_dataset(base_dir, "train", config, processor, augment=augment)
-        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor, augment=False)
+        dataset = load_multitask_dataset(base_dir, "train", config, processor)
+        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor)
     else:
         train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
         val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
-        dataset = load_dataset(train_dataset_path, config, processor, augment=augment)
-        eval_dataset = load_dataset(val_dataset_path, config, processor, augment=False)
+        dataset = load_dataset(train_dataset_path, config, processor)
+        eval_dataset = load_dataset(val_dataset_path, config, processor)
 
     trainer = trainer_loader(
         config,
@@ -64,27 +61,33 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--seed", type=int, default=None, help="Random seed (overrides train_config.yml)")
     parser.add_argument("--dataset_name", type=str, default=None, help="Dataset name (overrides train_config.yml)")
+    parser.add_argument(
+        "--experiment_name", type=str, default=None, help="Experiment name (overrides train_config.yml)"
+    )
     cli_args, _ = parser.parse_known_args()
-
-    # Build pre-resolution overrides so path templates (which reference ${seed}
-    # and ${dataset_name}) pick up the correct values before substitution.
     overrides = {}
     if cli_args.seed is not None:
         overrides["seed"] = cli_args.seed
     if cli_args.dataset_name is not None:
         overrides["dataset_name"] = cli_args.dataset_name
+    if cli_args.experiment_name is not None:
+        overrides["experiment_name"] = cli_args.experiment_name
 
-    config = load_config(file_name="train_config.yml", overrides=overrides if overrides else None)
+    config = load_config(
+        file_name=f"configs/train/{overrides['dataset_name']}_train_config.yml",
+        overrides=overrides if overrides else None,
+    )
     seed_everything(config.get("seed", 42))
     dataset_name = config.get("dataset_name")
 
-    import wandb
+    if config.get("log_save_platform", None) == "wandb":
+        import wandb
 
-    wandb.init(
-        project=config.get("wandb_project", "dynamic_route"),
-        name=config.get("wandb_run_name", dataset_name),
-        config=config,
-    )
+        wandb.init(
+            project=config.get("wandb_project", "dynamic_route"),
+            name=config.get("wandb_run_name", dataset_name),
+            config=config,
+        )
     logs_dir = config.get("logs_save_dir").format(dataset_name=dataset_name)
 
     cwd = os.getcwd()

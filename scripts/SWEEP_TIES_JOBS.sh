@@ -116,7 +116,7 @@ accelerate launch \\
   --num_machines 1 \\
   --gpu_ids "\$CUDA_VISIBLE_DEVICES" \\
   --mixed_precision bf16 \\
-  --deepspeed_config_file configs/ds_config_inference.json \\
+  --deepspeed_config_file configs/deepspeed/ds_config_inference.json \\
   eval/evaluate_merged.py \\
     --combination_type  ties \\
     --lora_merge_density   ${density} \\

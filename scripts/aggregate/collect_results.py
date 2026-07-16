@@ -79,20 +79,20 @@ EXPERIMENT_GROUPS = [
                     "FrontalAtrophy": 340,
                 }
             },
-            42: {
-                "ckpts": {
-                    "Hemorrhage": 460,
-                    "TemporalAtrophy": 460,
-                    "FrontalAtrophy": 460,
-                }
-            },
-            123: {
-                "ckpts": {
-                    "Hemorrhage": 320,
-                    "TemporalAtrophy": 320,
-                    "FrontalAtrophy": 320,
-                }
-            },
+            # 42: {
+            #     "ckpts": {
+            #         "Hemorrhage": 460,
+            #         "TemporalAtrophy": 460,
+            #         "FrontalAtrophy": 460,
+            #     }
+            # },
+            # 123: {
+            #     "ckpts": {
+            #         "Hemorrhage": 320,
+            #         "TemporalAtrophy": 320,
+            #         "FrontalAtrophy": 320,
+            #     }
+            # },
         },
     },
     {
@@ -100,11 +100,11 @@ EXPERIMENT_GROUPS = [
         "lora_location": "All layers of Vision & Lang",
         "grad_desc": "GD",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 380, "TemporalAtrophy": 400, "FrontalAtrophy": 380}},
-            1: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 540, "FrontalAtrophy": 280}},
-            7: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 540, "FrontalAtrophy": 380}},
-            42: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 180, "FrontalAtrophy": 300}},
-            123: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 560, "FrontalAtrophy": 360}},
+            0: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            1: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            7: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            # 42: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 180, "FrontalAtrophy": 300}},
+            # 123: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 560, "FrontalAtrophy": 360}},
         },
     },
     {
@@ -112,11 +112,11 @@ EXPERIMENT_GROUPS = [
         "lora_location": "All layers of Vision & Lang",
         "grad_desc": "GD",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 220, "TemporalAtrophy": 340, "FrontalAtrophy": 140}},
-            1: {"ckpts": {"Hemorrhage": 280, "TemporalAtrophy": 280, "FrontalAtrophy": 240}},
-            7: {"ckpts": {"Hemorrhage": 420, "TemporalAtrophy": 500, "FrontalAtrophy": 120}},
-            42: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 340, "FrontalAtrophy": 100}},
-            123: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 180}},
+            0: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            1: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            7: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            # 42: {"ckpts": {"Hemorrhage": 240, "TemporalAtrophy": 340, "FrontalAtrophy": 100}},
+            # 123: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 180}},
         },
     },
     {
@@ -124,11 +124,21 @@ EXPERIMENT_GROUPS = [
         "lora_location": "Top-K (max=5+min=5)",
         "grad_desc": "PGD",
         "seeds": {
-            0: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 440, "FrontalAtrophy": 320}},
-            1: {"ckpts": {"Hemorrhage": 340, "TemporalAtrophy": 460, "FrontalAtrophy": 400}},
-            7: {"ckpts": {"Hemorrhage": 440, "TemporalAtrophy": 500, "FrontalAtrophy": 380}},
-            42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
-            123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
+            0: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            1: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            7: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            # 42: {"ckpts": {"Hemorrhage": 180, "TemporalAtrophy": 340, "FrontalAtrophy": 300}},
+            # 123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
+        },
+    },
+    {
+        "group": "ALL_LAYERS_SOFT_BAND_COL",
+        "lora_location": "Top-K (max=5+min=5)",
+        "grad_desc": "PGD",
+        "seeds": {
+            0: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            1: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
+            7: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
         },
     },
 ]
@@ -159,8 +169,8 @@ def merged_path(group, seed, ds, algo_short, ckpts):
     p = (
         RESULTS_DIR
         / group
-        / "merged"
-        / "density0.2_wt1.0"
+        / "merged_norm=False"
+        # / "density0.2_wt1.0"
         / f"seed{seed}"
         / f"{MODEL_STEM}_merged"
         / tag
@@ -229,9 +239,9 @@ def fmt(mean, std):
 # ─────────────────────────────────────────────────────────────────────────────
 ALGO_CONFIGS = [
     ("Fine-tuned", None, None),
-    ("Linear Merged", "linear", None),
-    ("TIES Merged", "ties", None),
-    # ("DARE Merged", "dare_ties", None),
+    ("Linear", "linear", None),
+    ("TIES", "ties", None),
+    ("CAT", "cat", None),
 ]
 
 
@@ -403,7 +413,7 @@ def collect():
 # Excel writing
 # ─────────────────────────────────────────────────────────────────────────────
 SUMMARY_DISPLAY_COLS = (
-    ["Group", "LoRA Location", "Grad Desc", "Algorithm", "N Seeds"]
+    ["Algorithm", "Group", "LoRA Location", "Grad Desc", "N Seeds"]
     + [f"{ds} {m} ± Std" for ds in DATASETS for m in ["Acc", "F1", "BAcc"]]
     + ["Avg Acc ± Std", "Avg F1 ± Std", "Avg BAcc ± Std"]
 )

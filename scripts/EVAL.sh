@@ -55,7 +55,7 @@ echo "Using $NUM_GPUS GPUs"
 #   --num_machines 1 \
 #   --gpu_ids "$CUDA_VISIBLE_DEVICES" \
 #   --mixed_precision bf16 \
-#   --deepspeed_config_file configs/ds_config_inference.json \
+#   --deepspeed_config_file configs/deepspeed/ds_config_inference.json \
 #   eval/evaluate.py
 
 # Evaluate TaLoS
@@ -71,7 +71,7 @@ echo "Using $NUM_GPUS GPUs"
 #   --num_machines 1 \
 #   --gpu_ids "$CUDA_VISIBLE_DEVICES" \
 #   --mixed_precision bf16 \
-#   --deepspeed_config_file configs/ds_config_inference.json \
+#   --deepspeed_config_file configs/deepspeed/ds_config_inference.json \
 #   talos/evaluate_talos.py \
 #     --model_path    ${model_path} \
 #     --config        talos/talos_config.yml \

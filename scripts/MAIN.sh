@@ -53,9 +53,11 @@ accelerate launch \\
   --num_processes \$NUM_GPUS \\
   --num_machines 1 \\
   --mixed_precision bf16 \\
-  --deepspeed_config_file configs/ds_config.json \\
+  --deepspeed_config_file configs/deepspeed/ds_config.json \\
   main.py \\
-    --seed ${seed}
+    --seed ${seed} \\
+    --dataset_name ${ds} \\
+    --experiment_name ${exp}
 EOF
     echo "Submitted: $job_name (seed=${seed})"
 }
@@ -65,6 +67,6 @@ EOF
 #   experiment_base : base experiment name
 #   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | WhiteMatterHyperintensity
 #   seed            : integer seed
-for seed in 0 1 7; do
-    submit "test" "test" "$seed"
+for seed in 0; do
+    submit "ALL_LAYERS_SOFT_BAND_COL" "Hemorrhage" "$seed"
 done

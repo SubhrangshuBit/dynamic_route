@@ -66,7 +66,7 @@ accelerate launch \\
   --num_machines 1 \\
   --gpu_ids "\$CUDA_VISIBLE_DEVICES" \\
   --mixed_precision bf16 \\
-  --deepspeed_config_file configs/ds_config_inference.json \\
+  --deepspeed_config_file configs/deepspeed/ds_config_inference.json \\
   eval/evaluate.py \\
     --dataset_name  ${ds} \\
     --dataset_path  dataset/naccqa/${ds}/NACC_DATA_test.json \\
@@ -90,11 +90,15 @@ EOF
 #   experiment : "zero_shot" | "experiment_A" | "experiment_B"
 #   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
 #   checkpoint : checkpoint-100 | checkpoint-200 | checkpoint-300  (omit for zero-shot)
-experiment_name="test"
-submit "${experiment_name}" "test" "checkpoint-" 0
-submit "${experiment_name}" "test" "checkpoint-" 1
-submit "${experiment_name}" "test" "checkpoint-" 7
-submit "${experiment_name}" "test" "checkpoint-" 42
-submit "${experiment_name}" "test" "checkpoint-" 123
+experiment_name="ALL_LAYERS_SOFT_BAND_COL"
+# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 0
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 1
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 1
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 7
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 7
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 42
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 42
+submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 123
+submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 123
 
 

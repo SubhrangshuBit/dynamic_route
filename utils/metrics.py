@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 
 import numpy as np
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, matthews_corrcoef
 
 # =============================================================================
 # Question type → evaluation family
@@ -201,6 +201,10 @@ def compute_clinical_metrics(ground_truths, predictions, answer_texts):
         "normal_accuracy": normal_acc,
         "abnormal_accuracy": abnormal_acc,
         "balanced_accuracy": (normal_acc + abnormal_acc) / 2.0,
+        # Matthews correlation over the binary clinical labels: robust to imbalance
+        # and ~0 under majority-class collapse, so it is a safe model-selection metric
+        # (unlike accuracy/macro-F1, which reward predicting the majority class).
+        "mcc": float(matthews_corrcoef(true_c, pred_c)) if len(set(true_c)) > 1 and len(set(pred_c)) > 1 else 0.0,
         "n_normal": int(norm["support"]),
         "n_abnormal": int(abn["support"]),
     }

@@ -2,6 +2,7 @@
 """Vision-language model loading with optional LoRA and vision component unfreezing."""
 
 import random
+import hashlib
 import warnings
 import contextlib
 
@@ -433,12 +434,44 @@ def init_lora_weights(model, mode: str = "default", svd_cache: dict | None = Non
     print(f"[LoRA init] Completed weight initialisation (mode={mode})")
 
 
+def _task_partition_id(task_name: str, task_set: list | None) -> tuple[int, int]:
+    """(task_id, num_tasks), deterministic and communication-free.
+
+    Primary path: canonical index of task_name in task_set (exact, collision-free).
+    Fallback: stable SHA-1 hash into len(task_set) buckets for names not listed.
+    """
+    if not task_set:
+        raise ValueError("[LoRA proj] task_partition requires lora_merge_task_set")
+    T = len(task_set)
+    if task_name in task_set:
+        return task_set.index(task_name), T
+    tid = int(hashlib.sha1(str(task_name).encode()).hexdigest(), 16) % T
+    print(
+        f"[LoRA proj] WARNING: '{task_name}' not in lora_merge_task_set; "
+        f"hashed to band {tid}/{T} (collision possible)."
+    )
+    return tid, T
+
+
+def _task_band_indices(task_id, num_tasks, rank, reserve_top_m=0, max_k=None):
+    pool = list(range(reserve_top_m, rank))
+    band = pool[task_id::num_tasks]  # disjoint across tasks
+    if max_k is not None and len(band) > max_k:
+        # keep max_k directions spread across the spectrum
+        step = (len(band) - 1) / (max_k - 1) if max_k > 1 else 1
+        band = [band[round(i * step)] for i in range(max_k)]
+    return band
+
+
 def setup_lora_projection(
     model,
     mode: str = "column_space",
-    sv_pct: float | None = None,
     max_k: int | None = None,
     svd_cache: dict | None = None,
+    task_partition: bool = False,
+    task_name=None,
+    task_set=None,
+    reserve_top_m=0,
 ) -> None:
     """
     Register the SVD subspace buffers used to project the LoRA update step.
@@ -447,13 +480,13 @@ def setup_lora_projection(
     module.  'project_lora_update' reads these buffers to confine the realised
     optimizer update Δ = θ_new − θ_old to the chosen subspace after every step
 
-    sv_pct controls how much of the singular value energy to include:
-      column_space: use the minimum top-k singular vectors that explain sv_pct of total energy.
-      null_space:   use the remaining singular vectors (those not in the top-k).
-    sv_pct=None uses all singular vectors.
+    Non-partition path: keep the top-k singular vectors, where k = min(rank(W_0),
+    max_k).  column_space confines the update to that top-k subspace; null_space
+    confines it to the complement.  max_k is therefore the sole control of the
+    subspace size — keep it small enough that null_space leaves room to learn.
 
-    max_k: hard cap on k after sv_pct selection.  Prevents degenerate full-rank
-           projection on near-isotropic layers where sv_pct would select k is ~rank(W_0).
+    Partition path (task_partition=True): each task gets a disjoint band of the
+    shared basis (see _task_band_indices); mode is forced to column_space.
 
     svd_cache: optional {module_name: (U, S, Vh)} from _compute_svd_cache.
                When provided, SVD is read from the cache instead of recomputed.
@@ -468,7 +501,7 @@ def setup_lora_projection(
 
     if mode not in ("column_space", "null_space"):
         raise ValueError(f"Unknown projection mode '{mode}'")
-    model._lora_proj_mode = mode
+    model._lora_proj_space = "column_space" if task_partition else mode
 
     cleanup_info = []  # [(module, buf_u_name, buf_vh_name), ...]
 
@@ -497,44 +530,50 @@ def setup_lora_projection(
             print(f"[LoRA proj] WARNING: no base weight for '{name}'; skipping")
             continue
 
-        # Find k: minimum number of top singular vectors explaining sv_pct of total energy.
-        if sv_pct is None:
-            k = S.shape[0]
+        # Select the singular-vector indices to keep for this layer.
+        R = S.shape[0]
+        if task_partition:
+            task_id, T = _task_partition_id(task_name, task_set)
+            band = _task_band_indices(task_id, T, R, reserve_top_m=reserve_top_m, max_k=max_k)
+            idx = torch.as_tensor(band, device=U.device, dtype=torch.long)
         else:
-            energy = (S**2).cumsum(0) / (S**2).sum()
-            k = int((energy < sv_pct).sum().item()) + 1
-            k = min(k, S.shape[0])
-
-        # Cap k to prevent near-isotropic layers from projecting through almost the
-        # full weight rank, which would be as expensive as unregularised training.
-        if max_k is not None:
-            k = min(k, max_k)
+            # Keep the top-k directions; k is capped by max_k (the sole size knob).
+            k = R if max_k is None else min(R, max_k)
+            idx = torch.arange(k, device=U.device, dtype=torch.long)
 
         # Guard: column_space keeps only the top-k subspace, so a rank-r
         # adapter with r > k cannot be confined there — the extra r-k directions
         # seeded by column_space init leak into ΔW's row space and never receive a
         # projected gradient.  Require k >= r so init and projection agree.
-        if mode == "column_space" and module.lora_A:
+        if model._lora_proj_space == "column_space" and module.lora_A:
             r_adapter = next(iter(module.lora_A.values())).weight.shape[0]
-            assert k >= r_adapter, (
-                f"[LoRA proj] column_space projection for '{name}' selected k={k} < lora_r={r_adapter}; "
-                f"raise lora_proj_sv_pct / lora_proj_max_k so the projected subspace can hold the adapter rank."
+            assert idx.numel() >= r_adapter, (
+                f"[LoRA proj] '{name}' selected {idx.numel()} < lora_r={r_adapter} directions; "
+                f"lower reserve_top_m / task_count or raise max_k so the band can hold the adapter rank."
             )
 
-        U_k = U[:, :k]  # top-k left singular vectors  (d_out × k)
-        Vh_k = Vh[:k, :]  # top-k right singular vectors (k × d_in)
+        U_k = U[:, idx]  # top-k left singular vectors  (d_out × k)
+        Vh_k = Vh[idx, :]  # top-k right singular vectors (k × d_in)
 
         buf_u = f"_proj_U_{name.replace('.', '_')}"
         buf_vh = f"_proj_Vh_{name.replace('.', '_')}"
-        module.register_buffer(buf_u, U_k, persistent=False)
-        module.register_buffer(buf_vh, Vh_k, persistent=False)
+        # Keep the SVD subspace in bf16 (halves its footprint) AND on CPU, held as
+        # plain module attributes rather than registered buffers
+        cpu_u = U_k.to(torch.bfloat16).cpu()
+        cpu_vh = Vh_k.to(torch.bfloat16).cpu()
+        try:
+            cpu_u, cpu_vh = cpu_u.pin_memory(), cpu_vh.pin_memory()  # faster host->device copy
+        except (RuntimeError, AssertionError):
+            pass  # pinning unavailable (e.g. no CUDA host); fall back to pageable
+        setattr(module, buf_u, cpu_u)
+        setattr(module, buf_vh, cpu_vh)
         cleanup_info.append((module, buf_u, buf_vh))
 
     # Store cleanup metadata so the projection-phase callback can free buffers.
     model._lora_proj_cleanup = cleanup_info
     print(
         f"[LoRA proj] Registered projection subspaces for {len(cleanup_info)} LoRA layers "
-        f"(mode={mode}, sv_pct={sv_pct}, max_k={max_k})"
+        f"(mode={mode}, max_k={max_k}, task_partition={task_partition})"
     )
 
 
@@ -606,14 +645,60 @@ def project_lora_update(model, snapshot: dict) -> None:
                     dB = B_param.data.float() - B_old.float()
                     A_col = (dA @ Vh.T) @ Vh  # rows → span(Vh_k)
                     B_col = U @ (U.T @ dB)  # cols → span(U_k)
-                    if model._lora_proj_mode == "column_space":
+                    if model._lora_proj_space == "column_space":
                         dA_proj, dB_proj = A_col, B_col
-                    elif model._lora_proj_mode == "null_space":
+                    elif model._lora_proj_space == "null_space":
                         dA_proj, dB_proj = dA - A_col, dB - B_col
                     else:
-                        raise ValueError(f"model lora projection mode unknown: {model._lora_proj_mode}")
+                        raise ValueError(f"model lora projection mode unknown: {model._lora_proj_space}")
                     A_param.copy_((A_old.float() + dA_proj).to(A_param.dtype))
                     B_param.copy_((B_old.float() + dB_proj).to(B_param.dtype))
+
+
+def lora_subspace_penalty(model, normalize: bool = True) -> torch.Tensor:
+    """
+    Soft, differentiable replacement for hard project_lora_update
+
+    Sum over all layers' squared Frobenius energe of delta W that violates the target:
+        null_space -> energe inside the U_k/V_k subspace (push out)
+        column_space -> energy outside the U_k/V_k subspace (push in)
+    """
+    cleanup = getattr(model, "_lora_proj_cleanup", None)
+    if cleanup is None and hasattr(model, "module"):
+        model = model.module  # unwrap deep-speed
+        cleanup = getattr(model, "_lora_proj_cleanup", None)
+    if not cleanup:
+        return torch.zeros((), device=next(model.parameters()).device)
+    mode = getattr(model, "_lora_proj_space", "null_space")
+
+    total = None
+    for module, buf_u, buf_vh in cleanup:
+        U_k = getattr(module, buf_u, None)
+        Vh_k = getattr(module, buf_vh, None)
+        if U_k is None or Vh_k is None:
+            continue
+        for adapter in module.lora_A:
+            A_param = module.lora_A[adapter].weight
+            B_param = module.lora_B[adapter].weight
+            with _zero3_gather([A_param, B_param], modifier_rank=None):
+                A = A_param.float()
+                B = B_param.float()
+                s = float(module.scaling[adapter])
+                Uk = U_k.to(A.device, torch.float32)
+                Vk = Vh_k.to(A.device, torch.float32)
+                AAt, BtB = A @ A.T, B.T @ B  # r x r
+                Bk = Uk.T @ B  # k x r
+                Ak = A @ Vk.T  # r x k
+                full = (BtB * AAt).sum()
+                pB = ((Bk.T @ Bk) * AAt).sum()  # column energy
+                pA = (BtB * (Ak @ Ak.T)).sum()
+                bad = (2.0 * full - pB - pA) if mode == "column_space" else (pB + pA)
+                term = bad / (2.0 * full + 1e-12) if normalize else (s**2) * bad
+                total = term if total is None else total + term
+    if total is None:
+        print("[LoRA proj] Total penalty is 0!")
+        return torch.zeros((), device=next(model.parameters()).device)
+    return total
 
 
 # =============================================================================
@@ -700,16 +785,18 @@ def load_model(config: dict):
 
         if lora_grad_projection:
             lora_proj_space = config.get("lora_proj_space", "column_space")
-            lora_proj_sv_pct = config.get("lora_proj_sv_pct", None)
-            # Cap k at 16x lora_r to prevent near-isotropic layers from projecting
-            # through almost the full weight rank.
-            lora_proj_max_k = config.get("lora_proj_max_k", 2048 * config.get("lora_r", 8))
+            # max_k is the sole control of the kept-subspace size.  Keep it small so
+            # null_space leaves directions to learn in (a huge value collapses it).
+            lora_proj_max_k = config.get("lora_proj_max_k", 10)
             setup_lora_projection(
                 model,
                 mode=lora_proj_space,
-                sv_pct=lora_proj_sv_pct,
                 max_k=lora_proj_max_k,
                 svd_cache=svd_cache,
+                task_partition=config.get("lora_proj_task_partition", False),
+                task_name=config.get("dataset_name"),
+                task_set=config.get("lora_merge_task_set"),
+                reserve_top_m=config.get("lora_proj_reserve_top_m", 0),
             )
         del svd_cache  # release CPU memory now that init and hooks are set up
 
