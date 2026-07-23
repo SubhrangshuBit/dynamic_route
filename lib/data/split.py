@@ -78,7 +78,15 @@ QTYPE_FAMILY: Dict[int, str] = {
 
 
 def normalize_label(qa: dict) -> str:
-    """Normalise a QA answer into a consistent label string for stratification."""
+    """Normalise a QA answer into a consistent label string for stratification.
+
+    NACC records carry the clinical label in ``Answer Text`` ("Yes"/"No" = the
+    abnormality's presence) and the question-level response in ``Answer``.  The
+    clinical cohorts (BMC/BSH/LHMC) have no ``Answer Text`` at all — their label
+    is the canonicalised ``Answer``.  The ``not text`` fallbacks below only fire
+    for that second case, so NACC keys (and hence the existing NACC folds) are
+    unchanged.
+    """
     family = QTYPE_FAMILY.get(int(qa.get("Question Type ID") or 0), "letter_choice")
     answer = str(qa.get("Answer") or "").strip()
     text   = str(qa.get("Answer Text") or "").strip().lower().rstrip(".")
@@ -89,9 +97,15 @@ def normalize_label(qa: dict) -> str:
     if family == "yes_no":
         if text in ("yes", "no"):
             return text.capitalize()
+        if not text and raw.lower() in ("yes", "no"):
+            return raw.capitalize()
         return {"A": "Yes", "B": "No"}.get(raw.upper(), "unknown")
     if family == "true_false":
-        return text.capitalize() if text in ("true", "false") else "unknown"
+        if text in ("true", "false"):
+            return text.capitalize()
+        if not text and raw.lower() in ("true", "false"):
+            return raw.capitalize()
+        return "unknown"
     return text or "unknown"
 
 
@@ -205,6 +219,13 @@ def partition(
     return splits
 
 
+def label_text(rec: dict) -> str:
+    """Label shown in the split summary: ``Answer Text`` when present (NACC),
+    otherwise ``Answer`` (clinical cohorts, which have no ``Answer Text``)."""
+    qa = get_qa(rec)
+    return (str(qa.get("Answer Text") or "").strip() or str(qa.get("Answer") or "").strip())
+
+
 def validate_and_print(splits: Dict[str, List[dict]], name: str) -> None:
     id_sets = {s: {get_pid(r) for r in recs} for s, recs in splits.items()}
     split_names = list(id_sets)
@@ -216,9 +237,9 @@ def validate_and_print(splits: Dict[str, List[dict]], name: str) -> None:
 
     # Collect all answer texts and question types seen across every split
     all_ans_texts = sorted({
-        str(get_qa(r).get("Answer Text") or "").strip()
+        label_text(r)
         for recs in splits.values() for r in recs
-        if str(get_qa(r).get("Answer Text") or "").strip()
+        if label_text(r)
     })
     all_qtypes = sorted({
         int(get_qa(r).get("Question Type ID") or 0)
@@ -235,7 +256,7 @@ def validate_and_print(splits: Dict[str, List[dict]], name: str) -> None:
     print(f"  {sep}")
     for split_name, recs in splits.items():
         total = len(recs) or 1
-        dist  = Counter(str(get_qa(r).get("Answer Text") or "").strip() for r in recs)
+        dist  = Counter(label_text(r) for r in recs)
         cols  = "  ".join(f"{dist.get(a, 0)/total:>{ans_w}.1%}" for a in all_ans_texts)
         print(f"  {split_name:<{col_w}} {len(recs):>8}  {len(id_sets[split_name]):>8}  {cols}")
 
@@ -536,7 +557,9 @@ def main_clinical(args) -> None:
 
         subset_dir = output_dir / cohort
         for split_name, recs in splits.items():
-            out = subset_dir / f"NACC_DATA_{split_name}.json"
+            # Clinical splits are named after their cohort (BMC_DATA_train.json, …);
+            # only the NACC subcommand writes NACC_DATA_*.json.
+            out = subset_dir / f"{cohort}_DATA_{split_name}.json"
             write_json(out, recs)
             print(f"  Wrote {len(recs):>6} records → {out}")
         print()

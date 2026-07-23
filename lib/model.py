@@ -731,7 +731,7 @@ def load_model(config: dict):
         model_id,
         token=hf_read_token,
         device_map=device_map,
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         ignore_mismatched_sizes=True,
         attn_implementation=config.get("attn_implementation", "eager"),
     )

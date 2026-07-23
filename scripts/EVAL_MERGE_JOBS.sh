@@ -1,18 +1,28 @@
 #!/bin/bash
 # Usage: bash scripts/EVAL_MERGE_JOBS.sh
-# Submits merge-evaluation jobs for all (experiment × seed × algorithm × dataset).
+# Submits merge-evaluation jobs for all (experiment x slot x algorithm x dataset)
+# on the fixed held-out test set (NACC_DATA_test.json). A "slot" is a K-fold slot:
+#   fold0 .. fold{K-1}  -> per-fold merged models  (variance across folds)
+#   fold_ensemble       -> the bagged fold-ensemble adapters
+#
+# Prereq: run the per-fold soup AND the cross-fold ensemble soup first, so every
+#   save_folder/checkpoints/<exp>/<task>/<slot>/checkpoint-souped exists:
+#     python scripts/aggregate/average_checkpoints.py --experiments <EXP> --datasets Hemorrhage TemporalAtrophy FrontalAtrophy
+#     python scripts/aggregate/average_checkpoints.py --experiments <EXP> --datasets Hemorrhage TemporalAtrophy FrontalAtrophy --across_folds
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
+EVAL_SEED=42   # fixed eval RNG; the repeat axis here is the data fold, not the seed
+
 submit_merge() {
-    local exp="$1" algo="$2" eval_ds="$3" seed="$4"
+    local exp="$1" algo="$2" eval_ds="$3" slot="$4"
     shift 4
     local lora_paths_str="$*"
-    local job_name="EM_${exp}_${algo}_${eval_ds}_seed${seed}"
+    local job_name="EM_${exp}_${algo}_${eval_ds}_${slot}"
     local log_dir="logs/${exp}/merged_norm=False/${eval_ds}"
-    local result_dir="results/${exp}/merged_norm=False/seed${seed}/"
-    local logs_save_dir="save_folder/logs/${exp}/merged_norm=False/seed${seed}/"
+    local result_dir="results/${exp}/merged_norm=False/${slot}/"
+    local logs_save_dir="save_folder/logs/${exp}/merged_norm=False/${slot}/"
     mkdir -p "$log_dir"
 
     qsub \
@@ -69,172 +79,36 @@ accelerate launch \\
     --video_folder      vllm_cache/${eval_ds}/ \\
     --result_dir        ${result_dir} \\
     --logs_save_dir     ${logs_save_dir} \\
-    --seed              ${seed} \\
+    --seed              ${EVAL_SEED} \\
     --lora_path         ${lora_paths_str}
 EOF
 
     echo "Submitted: $job_name"
 }
 
-# ==== Adapter paths per experiment × seed ==== #
-# Ours-I
-EXP_E="ALL_LAYERS_SOFT_BAND_COL"
-EXP_E_seed0=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed0/checkpoint-souped"
-)
-EXP_E_seed1=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed1/checkpoint-souped"
-)
-EXP_E_seed7=(
-    "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed7/checkpoint-souped"
-)
-# EXP_E_seed42=(
-#     "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed42/checkpoint-180"
-#     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed42/checkpoint-340"
-#     "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed42/checkpoint-300"
-# )
-# EXP_E_seed123=(
-#     "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed123/checkpoint-200"
-#     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed123/checkpoint-220"
-#     "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed123/checkpoint-360"
-# )
+# Build the three per-task souped adapter paths for a given experiment + slot.
+lora_paths_for() {
+    local exp="$1" slot="$2" task
+    for task in "${TASKS[@]}"; do
+        printf '%s ' "save_folder/checkpoints/${exp}/${task}/${slot}/checkpoint-souped"
+    done
+}
 
-# Ours-II
-EXP_E1="GRAM_K5"
-EXP_E1_seed0=(
-    "save_folder/checkpoints/${EXP_E1}/Hemorrhage/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/TemporalAtrophy/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/FrontalAtrophy/seed0/checkpoint-souped"
-)
-EXP_E1_seed1=(
-    "save_folder/checkpoints/${EXP_E1}/Hemorrhage/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/TemporalAtrophy/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/FrontalAtrophy/seed1/checkpoint-souped"
-)
-EXP_E1_seed7=(
-    "save_folder/checkpoints/${EXP_E1}/Hemorrhage/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/TemporalAtrophy/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${EXP_E1}/FrontalAtrophy/seed7/checkpoint-souped"
-)
-# EXP_E_seed42=(
-#     "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed42/checkpoint-180"
-#     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed42/checkpoint-340"
-#     "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed42/checkpoint-300"
-# )
-# EXP_E_seed123=(
-#     "save_folder/checkpoints/${EXP_E}/Hemorrhage/seed123/checkpoint-200"
-#     "save_folder/checkpoints/${EXP_E}/TemporalAtrophy/seed123/checkpoint-220"
-#     "save_folder/checkpoints/${EXP_E}/FrontalAtrophy/seed123/checkpoint-360"
-# )
-
-
-# Baseline-I
-ALL="ALL_LORA"
-ALL_seed0=(
-    "save_folder/checkpoints/${ALL}/Hemorrhage/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed0/checkpoint-souped"
-)
-ALL_seed1=(
-    "save_folder/checkpoints/${ALL}/Hemorrhage/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed1/checkpoint-souped"
-)
-ALL_seed7=(
-    "save_folder/checkpoints/${ALL}/Hemorrhage/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed7/checkpoint-souped"
-)
-# ALL_seed42=(
-#     "save_folder/checkpoints/${ALL}/Hemorrhage/seed42/checkpoint-280"
-#     "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed42/checkpoint-180"
-#     "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed42/checkpoint-300"
-# )
-# ALL_seed123=(
-#     "save_folder/checkpoints/${ALL}/Hemorrhage/seed123/checkpoint-220"
-#     "save_folder/checkpoints/${ALL}/TemporalAtrophy/seed123/checkpoint-560"
-#     "save_folder/checkpoints/${ALL}/FrontalAtrophy/seed123/checkpoint-360"
-# )
-
-# Baseline-II
-LLORA="Linear_LoRA"
-LLORA_seed0=(
-    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed0/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed0/checkpoint-souped"
-)
-LLORA_seed1=(
-    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed1/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed1/checkpoint-souped"
-)
-LLORA_seed7=(
-    "save_folder/checkpoints/${LLORA}/Hemorrhage/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed7/checkpoint-souped"
-    "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed7/checkpoint-souped"
-)
-# LLORA_seed42=(
-#     "save_folder/checkpoints/${LLORA}/Hemorrhage/seed42/checkpoint-240"
-#     "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed42/checkpoint-340"
-#     "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed42/checkpoint-100"
-# )
-# LLORA_seed123=(
-#     "save_folder/checkpoints/${LLORA}/Hemorrhage/seed123/checkpoint-340"
-#     "save_folder/checkpoints/${LLORA}/TemporalAtrophy/seed123/checkpoint-440"
-#     "save_folder/checkpoints/${LLORA}/FrontalAtrophy/seed123/checkpoint-180"
-# )
-
-# ==== Submission helper ==== #
-# submit_merge <exp> <algo> <eval_ds> <seed> <lora_path1> <lora_path2> <lora_path3>
-DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy) # WhiteMatterHyperintensity
+# ==== Sweep configuration ==== #
+TASKS=(Hemorrhage TemporalAtrophy FrontalAtrophy)     # adapters that get merged
+DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)  # eval datasets (fixed test split)
 ALGORITHMS=(cat)
+# Per-fold merges give the variance; fold_ensemble is the ensemble.
+SLOTS=(fold0 fold1 fold2 fold_ensemble)
+# Add baselines (GRAM_K5 ALL_LORA Linear_LoRA) here once they have fold checkpoints.
+EXPERIMENTS=(ALL_LAYERS_SOFT_BAND_COL)
 
-# Ours-I
-for algo in "${ALGORITHMS[@]}"; do
-    for ds in "${DATASETS[@]}"; do
-        submit_merge "${EXP_E}" "$algo" "$ds" 0   "${EXP_E_seed0[@]}"
-        submit_merge "${EXP_E}" "$algo" "$ds" 1   "${EXP_E_seed1[@]}"
-        submit_merge "${EXP_E}" "$algo" "$ds" 7   "${EXP_E_seed7[@]}"
-        # submit_merge "${EXP_E}" "$algo" "$ds" 42  "${EXP_E_seed42[@]}"
-        # submit_merge "${EXP_E}" "$algo" "$ds" 123 "${EXP_E_seed123[@]}"
-    done
-done
-
-# Ours-II
-for algo in "${ALGORITHMS[@]}"; do
-    for ds in "${DATASETS[@]}"; do
-        submit_merge "${EXP_E1}" "$algo" "$ds" 0   "${EXP_E1_seed0[@]}"
-        submit_merge "${EXP_E1}" "$algo" "$ds" 1   "${EXP_E1_seed1[@]}"
-        submit_merge "${EXP_E1}" "$algo" "$ds" 7   "${EXP_E1_seed7[@]}"
-        # submit_merge "${EXP_E1}" "$algo" "$ds" 42  "${EXP_E1_seed42[@]}"
-        # submit_merge "${EXP_E1}" "$algo" "$ds" 123 "${EXP_E1_seed123[@]}"
-    done
-done
-
-# Baseline-I: All layers LoRA
-for algo in "${ALGORITHMS[@]}"; do
-    for ds in "${DATASETS[@]}"; do
-        submit_merge "${ALL}" "$algo" "$ds" 0   "${ALL_seed0[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 1   "${ALL_seed1[@]}"
-        submit_merge "${ALL}" "$algo" "$ds" 7   "${ALL_seed7[@]}"
-        # submit_merge "${ALL}" "$algo" "$ds" 42  "${ALL_seed42[@]}"
-        # submit_merge "${ALL}" "$algo" "$ds" 123 "${ALL_seed123[@]}"
-    done
-done
-
-# Baseline-II: All layers linearized LoRA
-for algo in "${ALGORITHMS[@]}"; do
-    for ds in "${DATASETS[@]}"; do
-        submit_merge "${LLORA}" "$algo" "$ds" 0   "${LLORA_seed0[@]}"
-        submit_merge "${LLORA}" "$algo" "$ds" 1   "${LLORA_seed1[@]}"
-        submit_merge "${LLORA}" "$algo" "$ds" 7   "${LLORA_seed7[@]}"
-        # submit_merge "${LLORA}" "$algo" "$ds" 42  "${LLORA_seed42[@]}"
-        # submit_merge "${LLORA}" "$algo" "$ds" 123 "${LLORA_seed123[@]}"
+for exp in "${EXPERIMENTS[@]}"; do
+    for algo in "${ALGORITHMS[@]}"; do
+        for ds in "${DATASETS[@]}"; do
+            for slot in "${SLOTS[@]}"; do
+                submit_merge "$exp" "$algo" "$ds" "$slot" $(lora_paths_for "$exp" "$slot")
+            done
+        done
     done
 done

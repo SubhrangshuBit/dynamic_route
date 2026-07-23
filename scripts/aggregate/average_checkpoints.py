@@ -164,7 +164,7 @@ def soup_run(run_dir: str, args, device: str) -> tuple[str, float]:
 
 
 def discover_runs(ckpt_root: str, experiments: list[str], datasets, seeds) -> list[str]:
-    """Yield <exp>/<dataset>/seed* dirs that contain real numeric checkpoints."""
+    """Yield <exp>/<dataset>/{seed*,fold*} run dirs that contain real numeric checkpoints."""
     seed_filter = {str(s) for s in seeds} if seeds else None
     runs: list[str] = []
     for exp in experiments:
@@ -174,13 +174,91 @@ def discover_runs(ckpt_root: str, experiments: list[str], datasets, seeds) -> li
             continue
         ds_names = datasets or sorted(d for d in os.listdir(exp_dir) if os.path.isdir(os.path.join(exp_dir, d)))
         for ds in ds_names:
-            for seed_dir in sorted(glob.glob(os.path.join(exp_dir, ds, "seed*"))):
-                seed = os.path.basename(seed_dir)[len("seed") :]
-                if seed_filter and seed not in seed_filter:
+            run_globs = glob.glob(os.path.join(exp_dir, ds, "seed*")) + glob.glob(os.path.join(exp_dir, ds, "fold*"))
+            for run_dir in sorted(run_globs):
+                base = os.path.basename(run_dir)
+                if base == "fold_ensemble":  # cross-fold soup output, not a training run
                     continue
-                if _numeric_checkpoints(seed_dir):  # skips merged/ and other non-training dirs
-                    runs.append(seed_dir)
+                slot = base.replace("seed", "").replace("fold", "")  # numeric suffix of seed{N}/fold{N}
+                if seed_filter and slot not in seed_filter:
+                    continue
+                if _numeric_checkpoints(run_dir):  # skips merged/ and other non-training dirs
+                    runs.append(run_dir)
     return runs
+
+
+# =============================================================================
+# Cross-fold ensemble soup (bagging over the K-fold adapters)
+# =============================================================================
+
+
+def _fold_souped_dirs(ds_dir: str, souped_name: str) -> list[str]:
+    """The per-fold souped adapter dirs (``fold*/<souped_name>``) under an <exp>/<dataset> dir."""
+    dirs = []
+    for fold_dir in glob.glob(os.path.join(ds_dir, "fold*")):
+        if os.path.basename(fold_dir) == "fold_ensemble":
+            continue
+        cand = os.path.join(fold_dir, souped_name)
+        if os.path.isdir(cand) and glob.glob(os.path.join(cand, "adapter_model*.safetensors")):
+            dirs.append(cand)
+
+    def _fold_idx(p: str) -> int:
+        digits = os.path.basename(os.path.dirname(p))[len("fold") :]
+        return int(digits) if digits.isdigit() else 0
+
+    return sorted(dirs, key=_fold_idx)
+
+
+def discover_fold_parents(ckpt_root: str, experiments: list[str], datasets) -> list[str]:
+    """Yield <exp>/<dataset> dirs that hold per-fold subdirs to ensemble."""
+    parents: list[str] = []
+    for exp in experiments:
+        exp_dir = os.path.join(ckpt_root, exp)
+        if not os.path.isdir(exp_dir):
+            print(f"[fold-soup] WARNING: missing experiment dir {exp_dir}")
+            continue
+        ds_names = datasets or sorted(d for d in os.listdir(exp_dir) if os.path.isdir(os.path.join(exp_dir, d)))
+        for ds in ds_names:
+            ds_dir = os.path.join(exp_dir, ds)
+            if any(os.path.basename(f) != "fold_ensemble" for f in glob.glob(os.path.join(ds_dir, "fold*"))):
+                parents.append(ds_dir)
+    return parents
+
+
+def soup_across_folds(ds_dir: str, args, device: str) -> tuple[str, float]:
+    """Average the K per-fold souped adapters of one <exp>/<dataset> into a single bagged adapter.
+
+    Inputs are the ``fold*/<out_name>`` adapters produced by the per-fold soup pass, selected by
+    path — a fold ensemble has no trainer_state.json, so there is no metric to rank on.  Output goes
+    to ``<ds_dir>/<ensemble_name>/<out_name>``.  Uses the same delta_svd averaging as the per-run
+    soup, so the mean of ΔW=B·A is re-factored cleanly with no B_iA_j cross-terms.
+    """
+    tag = os.path.relpath(ds_dir, args.ckpt_root) if ds_dir.startswith(args.ckpt_root) else ds_dir
+    out_dir = os.path.join(ds_dir, args.ensemble_name, args.out_name)
+    if os.path.exists(os.path.join(out_dir, "adapter_model.safetensors")) and not args.overwrite:
+        print(f"[fold-soup] SKIP {tag} (exists; --overwrite to redo)")
+        return "skip", float("nan")
+
+    fold_dirs = _fold_souped_dirs(ds_dir, args.out_name)
+    if len(fold_dirs) < 2:
+        print(f"[fold-soup] SKIP {tag} (found {len(fold_dirs)} fold adapter(s), need >=2; run the per-fold soup first)")
+        return "skip", float("nan")
+    print(f"[fold-soup] {tag}  <- {[os.path.basename(os.path.dirname(d)) for d in fold_dirs]}")
+    try:
+        _assert_compatible(fold_dirs)
+        out_state, res = average_adapters(fold_dirs, args.mode, device)
+    except (ValueError, FileNotFoundError, KeyError) as e:
+        print(f"[fold-soup]   SKIP ({e})")
+        return "skip", float("nan")
+    except Exception as e:  # noqa: BLE001 - keep the batch going, report the failure
+        print(f"[fold-soup]   FAIL ({type(e).__name__}: {e})")
+        return "fail", float("nan")
+
+    os.makedirs(out_dir, exist_ok=True)
+    save_file(out_state, os.path.join(out_dir, "adapter_model.safetensors"))
+    shutil.copy(os.path.join(fold_dirs[0], "adapter_config.json"), os.path.join(out_dir, "adapter_config.json"))
+    print(f"[fold-soup]   OK residual={res:.4f} -> {out_dir}")
+    return "ok", res
 
 
 def main() -> None:
@@ -197,12 +275,34 @@ def main() -> None:
     ap.add_argument("--out_name", default="checkpoint-souped")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument(
+        "--across_folds",
+        action="store_true",
+        help="Ensemble mode: average each <exp>/<dataset>'s per-fold souped adapters "
+        "(fold*/<out_name>) into <ensemble_name>/<out_name>. Run the per-fold soup first.",
+    )
+    ap.add_argument("--ensemble_name", default="fold_ensemble", help="output subdir for --across_folds")
     args = ap.parse_args()
 
     device = args.device
     if device.startswith("cuda") and not torch.cuda.is_available():
         print("[soup] WARNING: CUDA unavailable, falling back to CPU")
         device = "cpu"
+
+    if args.across_folds:
+        if args.run_dir:
+            parents = [args.run_dir]  # treat --run_dir as a single <exp>/<dataset> dir
+        elif args.experiments:
+            parents = discover_fold_parents(args.ckpt_root, args.experiments, args.datasets)
+        else:
+            ap.error("provide either --run_dir (an <exp>/<dataset> dir) or --experiments")
+        print(f"[fold-soup] {len(parents)} dataset dir(s) | device={device} | mode={args.mode}")
+        counts = {"ok": 0, "skip": 0, "fail": 0}
+        for pd in parents:
+            status, _ = soup_across_folds(pd, args, device)
+            counts[status] += 1
+        print(f"\n[fold-soup] done: {counts['ok']} ok, {counts['skip']} skipped, {counts['fail']} failed")
+        return
 
     if args.run_dir:
         run_dirs = [args.run_dir]

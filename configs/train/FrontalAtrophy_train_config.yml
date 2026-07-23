@@ -15,26 +15,22 @@ lora_dropout: 0.10
 # Per-module rank/alpha overrides (keys are regex patterns)
 lora_rank_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 8
-  '.*visual_merger\.mlp\..*': 8
+  '.*visual.merger\.linear_fc\..*': 8
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
-  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 
 lora_alpha_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 16
-  '.*visual_merger\.mlp\..*': 16
+  '.*visual.merger\.linear_fc\..*': 16
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
-  '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
 
 lora_target_modules:
   - "visual.blocks.*.attn.qkv"
-  - "visual_merger.mlp.0"
-  - "visual_merger.mlp.2"
+  - "model.visual.merger.linear_fc1"
+  - "model.visual.merger.linear_fc2"
   - "model.language_model.layers.*.self_attn.q_proj"
   - "model.language_model.layers.*.self_attn.k_proj"
   - "model.language_model.layers.*.self_attn.v_proj"
   - "model.language_model.layers.*.self_attn.o_proj"
-  - "model.language_model.layers.*.linear_attn.in_proj_qkv"
-  - "model.language_model.layers.*.linear_attn.out_proj"  
 
 # Optional: unfreeze vision components alongside LoRA
 train_vision_encoder: False
@@ -50,7 +46,7 @@ lora_attr_path: "dataset/attributions/attr_results.pt"
 lora_init_mode: "default"            # omit or "default" for standard PEFT init
 
 # Enforce subspace constraint
-lora_grad_projection: true            # omit or false to skip update projection
+lora_grad_projection: false           # omit or false to skip update projection
 lora_proj_mode: "penalty"             # "hard" = per-step projection | "penalty" = soft loss reg
 lora_proj_penalty_weight: 0.005       # beta; used when "penalty"
 lora_proj_penalty_normalize: true     # divide each layer term its max => per-layer fraction in [0, 1]
@@ -66,9 +62,9 @@ lora_proj_space: "column_space"       # "column_space" (top-k) or "null_space" (
 lora_grad_projection_steps: null      # null = always project; N = project for first N steps, then standard GD
 
 # ==== Dataset ==== #
-train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_train.json"
+train_dataset_path: "dataset/naccqa/${dataset_name}/NACC_DATA_fold${fold}_train.json"
 test_dataset_path:  "dataset/naccqa/${dataset_name}/NACC_DATA_test.json"
-val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_val.json"
+val_dataset_path:   "dataset/naccqa/${dataset_name}/NACC_DATA_fold${fold}_val.json"
 
 # Task
 task: "QA"
@@ -97,7 +93,7 @@ class_weight_temp: 1.0
 
 train_batch_size: 1
 train_max_len: 16384
-num_training_epoch: 8
+num_training_epoch: 3
 dataloader_num_workers: 6
 attn_implementation: "flash_attention_2"
 
@@ -110,7 +106,7 @@ weight_decay: 0.10
 max_grad_norm: 0.5
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
-early_stopping_patience: 10
+early_stopping_patience: 5
 
 # Precision (bf16 recommended)
 fp16: False
@@ -122,21 +118,21 @@ device_map: null  # must be null for multi-GPU DDP/DeepSpeed; "auto" causes devi
 # ==== Checkpointing & Logging ==== #
 save_strategy: "steps"
 save_steps: 20
-save_total_limit: null
+save_total_limit: 3
 save_only_model: False
 checkpoint_retention: "best"
-logging_steps: 100
-log_save_platform: wandb
-wandb_project: "PAPER"
-wandb_run_name: "${dataset_name}_${experiment_name}"
+logging_steps: 1
+log_save_platform: "wandb"
+wandb_project: "3FOLD-CV"
+wandb_run_name: "${dataset_name}_${experiment_name}_fold${fold}"
 
 # Resume from checkpoint
 # resume_from_checkpoint: "${save_dir}/checkpoint-100/"
 
 # ==== Paths ==== #
-save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/seed${seed}/"
-logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/seed${seed}/"
-result_dir:      "results/${experiment_name}/${dataset_name}/seed${seed}/"
+save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/fold${fold}/"
+logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/fold${fold}/"
+result_dir:      "results/${experiment_name}/${dataset_name}/fold${fold}/"
 video_folder:    "vllm_cache/${dataset_name}/"
 
 # ==== HuggingFace tokens ==== # (replace with your own or use environment variables)

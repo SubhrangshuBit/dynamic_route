@@ -1,9 +1,9 @@
+module load miniconda
 module load cuda/12.8
 module load gcc/12.2.0
-module load python3/3.12.4
 module load openmpi
-module load uv
-source dymerge/bin/activate
+conda activate train
+
 
 export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data             # NLTK data
 export HF_HOME=/projectnb/vkolagrp/$USER/huggingface                    # Hugging Face home
@@ -20,7 +20,7 @@ export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH                    # MPI sh
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 
 NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
-echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=$NUM_GPUS"
+echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES | NUM_GPUS=$NUM_GPUS"
 
 accelerate launch \
   --num_processes $NUM_GPUS \
@@ -28,6 +28,6 @@ accelerate launch \
   --mixed_precision bf16 \
   --deepspeed_config_file configs/deepspeed/ds_config.json \
   main.py \
-    --seed 0 \
-    --dataset_name LHMC \
-    --experiment_name ALL_LAYERS_SOFT_BAND_COL
+    --fold 0 \
+    --dataset_name Hemorrhage \
+    --experiment_name TEST

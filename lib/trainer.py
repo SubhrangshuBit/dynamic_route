@@ -208,8 +208,18 @@ def build_weighted_sampler(sample_weights, num_samples=None):
 # =============================================================================
 # W&B custom callback
 # =============================================================================
+
+
+def wandb_enabled(config):
+    return str(config.get("log_save_platform") or "none").lower() == "wandb"
+
+
 class _FilteredWandbCallback(WandbCallback):
-    """WandbCallback that logs only the metrics we care about."""
+    """WandbCallback that logs only the metrics we care about.
+
+    Scalars are regrouped into ``train/`` and ``eval/`` families so they land in
+    separate W&B panel sections instead of one flat list.
+    """
 
     def on_log(self, args, state, control, model=None, logs=None, **kwargs):
         if self._wandb is None or not state.is_world_process_zero:
@@ -312,7 +322,7 @@ class _CheckpointRetentionCallback(TrainerCallback):
     strategy="last"  keeps the k most-recent checkpoints (by step).  This is what
                      last-k checkpoint averaging ("soup") needs and is more robust
                      than argmax selection on a noisy small-val metric.
-    strategy="best"  keeps the k best-scoring checkpoints by ``metric_name``.
+    strategy="best"  keeps the k best-scoring checkpoints by metric_name.
 
     In both modes the Trainer's current best_model_checkpoint is always protected
     so load_best_model_at_end can still find it, even if it falls outside the
@@ -493,6 +503,7 @@ def trainer_loader(
             self._pad_token_id = pad_token_id
             self._proj_penalty_weight = proj_penalty_weight
             self._proj_penalty_normalize = proj_penalty_normalize
+            self._pending_subspace_penalty = None
             self._eval_preds: list = []
             self._eval_labels: list = []
             self._eval_qtypes: list = []
@@ -511,6 +522,10 @@ def trainer_loader(
         def log(self, logs, *args, **kwargs):
             """Augment eval logs with QA metrics and print a readable summary."""
             is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
+
+            if self._pending_subspace_penalty is not None and "eval_loss" not in logs:
+                logs["subspace_penalty"] = self._pending_subspace_penalty
+                self._pending_subspace_penalty = None
 
             if "eval_loss" in logs and is_main:
                 eval_loss = logs["eval_loss"]
@@ -583,13 +598,9 @@ def trainer_loader(
                     pen = lora_subspace_penalty(self.model, normalize=self._proj_penalty_normalize)
                     loss = loss + self._proj_penalty_weight * pen.to(loss.dtype)
                     if self.state.global_step % self.args.logging_steps == 0 and (self.args.local_rank in (-1, 0)):
-                        print(f"[LoRA proj] step {self.state.global_step}: subspace_penalty={float(pen.detach()):.4f}")
-                        try:
-                            import wandb
-
-                            wandb.log({"train/subspace_penalty": float(pen.detach())}, step=self.state.global_step)
-                        except Exception:
-                            pass
+                        # Stash it for the next log() flush so it rides along with the
+                        # other train scalars instead of needing its own wandb.log call.
+                        self._pending_subspace_penalty = float(pen.detach())
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
                 seq_len = inputs["input_ids"].shape[-1]
@@ -600,23 +611,23 @@ def trainer_loader(
                 )
                 raise RuntimeError()
 
-            is_logging_step = self.state.global_step % self.args.logging_steps == 0
-            is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
+            # is_logging_step = self.state.global_step % self.args.logging_steps == 0
+            # is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
 
-            if is_logging_step and is_main:
-                labels_t = inputs.get("labels")
-                print(f"\n{'=' * 80}\nTraining Step {self.state.global_step}  |  loss={loss.detach().item():.4f}")
-                if raw_texts and labels_t is not None and outputs.logits is not None:
-                    pred_ids = outputs.logits[:, :-1, :].argmax(dim=-1)
-                    mask = labels_t[0, 1:] != -100
-                    if mask.any():
-                        decoded = self.processing_class.decode(pred_ids[0][mask].tolist(), skip_special_tokens=False)
-                        pretty_print_qa(
-                            prompt_text=raw_texts[0],
-                            model_output=decoded,
-                            header=f"Training sample (step {self.state.global_step})",
-                        )
-                print("=" * 80)
+            # if is_logging_step and is_main:
+            #     labels_t = inputs.get("labels")
+            #     print(f"\n{'=' * 80}\nTraining Step {self.state.global_step}  |  loss={loss.detach().item():.4f}")
+            #     if raw_texts and labels_t is not None and outputs.logits is not None:
+            #         pred_ids = outputs.logits[:, :-1, :].argmax(dim=-1)
+            #         mask = labels_t[0, 1:] != -100
+            #         if mask.any():
+            #             decoded = self.processing_class.decode(pred_ids[0][mask].tolist(), skip_special_tokens=False)
+            #             pretty_print_qa(
+            #                 prompt_text=raw_texts[0],
+            #                 model_output=decoded,
+            #                 header=f"Training sample (step {self.state.global_step})",
+            #             )
+            #     print("=" * 80)
 
             # Accumulate greedy predictions during eval for QA metrics
             if not self.model.training and answer_label is not None and outputs.logits is not None:
@@ -742,7 +753,9 @@ def trainer_loader(
     if config.get("use_lora", False):
         model.enable_input_require_grads()
 
-    callbacks = [_FilteredWandbCallback()]
+    callbacks = []
+    if wandb_enabled(config):
+        callbacks.append(_FilteredWandbCallback())
     if has_eval:
         early_stopping_patience = config.get("early_stopping_patience", 5)
         callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))

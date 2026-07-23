@@ -64,6 +64,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--experiment_name", type=str, default=None, help="Experiment name (overrides train_config.yml)"
     )
+    parser.add_argument(
+        "--fold",
+        type=int,
+        default=None,
+        help="K-fold index. Resolves ${fold} in the config (overrides train_config.yml)",
+    )
     cli_args, _ = parser.parse_known_args()
     overrides = {}
     if cli_args.seed is not None:
@@ -72,6 +78,8 @@ if __name__ == "__main__":
         overrides["dataset_name"] = cli_args.dataset_name
     if cli_args.experiment_name is not None:
         overrides["experiment_name"] = cli_args.experiment_name
+    if cli_args.fold is not None:
+        overrides["fold"] = cli_args.fold
 
     config = load_config(
         file_name=f"configs/train/{overrides['dataset_name']}_train_config.yml",
@@ -80,7 +88,7 @@ if __name__ == "__main__":
     seed_everything(config.get("seed", 42))
     dataset_name = config.get("dataset_name")
 
-    if config.get("log_save_platform", None) == "wandb":
+    if str(config.get("log_save_platform") or "none").lower() == "wandb":
         import wandb
 
         wandb.init(
@@ -88,6 +96,7 @@ if __name__ == "__main__":
             name=config.get("wandb_run_name", dataset_name),
             config=config,
         )
+
     logs_dir = config.get("logs_save_dir").format(dataset_name=dataset_name)
 
     cwd = os.getcwd()

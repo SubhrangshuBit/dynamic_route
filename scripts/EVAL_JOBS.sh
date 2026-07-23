@@ -1,26 +1,31 @@
 #!/bin/bash
-# Usage: bash scripts/JOB.sh
-# Each combination is submitted as an independent qsub job.
-# scripts/JOB.sh — Submit evaluation jobs for all experiment × dataset × checkpoint combinations.
+# Usage: bash scripts/EVAL_JOBS.sh
+# Single-task (per-adapter) evaluation on the fixed test set (NACC_DATA_test.json),
+# across (experiment × dataset × slot). Each combination is an independent qsub job.
+# A "slot" is a K-fold slot:
+#   fold0 .. fold{K-1}  -> per-fold single-task models (variance across folds, goal d)
+#   fold_ensemble       -> the bagged per-task adapter (headline, goals a-c)
+#
+# Prereq: run the per-fold soup AND the cross-fold ensemble soup first, so every
+#   save_folder/checkpoints/<exp>/<ds>/<slot>/checkpoint-souped exists
+#   (scripts/aggregate/average_checkpoints.py, with and without --across_folds).
 
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
+EVAL_SEED=42   # fixed eval RNG; the repeat axis here is the data fold, not the seed
+
 submit() {
-    local exp="$1" ds="$2" ckpt="${3:-}" seed="${4:-42}"
-    local job_name="EV_${exp}_${ds}${ckpt:+_${ckpt}}_seed${seed}"
-    local log_dir="logs/${exp}/${ds}/seed${seed}/"
-    local result_dir="results/${exp}/${ds}/seed${seed}/"
-    local logs_save_dir="save_folder/logs/${exp}/${ds}/seed${seed}/"
+    local exp="$1" ds="$2" slot="$3" ckpt="${4:-}"
+    local job_name="EV_${exp}_${ds}_${slot}${ckpt:+_${ckpt}}"
+    local log_dir="logs/${exp}/${ds}/${slot}/"
+    local result_dir="results/${exp}/${ds}/${slot}/"
+    local logs_save_dir="save_folder/logs/${exp}/${ds}/${slot}/"
     mkdir -p "$log_dir"
 
     local lora_args="--use_lora False"
     if [ -n "$ckpt" ]; then
-        # Task specific
-        # lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${ckpt}"
-        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/seed${seed}/${ckpt}"
-        # Multi-task
-        # lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/multitask/seed${seed}/${ckpt}"
+        lora_args="--use_lora True --lora_path save_folder/checkpoints/${exp}/${ds}/${slot}/${ckpt}"
     fi
 
     qsub \
@@ -73,32 +78,31 @@ accelerate launch \\
     --video_folder  vllm_cache/${ds}/ \\
     --result_dir    ${result_dir} \\
     --logs_save_dir ${logs_save_dir} \\
-    --seed          ${seed} \\
+    --seed          ${EVAL_SEED} \\
     ${lora_args}
 EOF
 
     echo "Submitted: $job_name"
 }
 
+# ==== Sweep configuration ==== #
+# submit <experiment> <dataset> <slot> [<checkpoint>]   (omit checkpoint for zero-shot)
+DATASETS=(Hemorrhage TemporalAtrophy FrontalAtrophy)
+# Per-fold single-task evals give the variance (goal d); fold_ensemble is the headline.
+SLOTS=(fold0 fold1 fold2 fold_ensemble)
+EXPERIMENTS=(ALL_LAYERS_SOFT_BAND_COL)
+CKPT="checkpoint-souped"
+
 # ==== Zero-shot (no LoRA) ==== #
-# for ds in Hemorrhage TemporalAtrophy FrontalAtrophy; do
-    # submit "zero_shot" "$ds"
+# for ds in "${DATASETS[@]}"; do
+#     submit "zero_shot" "$ds" "zero_shot"
 # done
 
-# ==== Checkpoint JOBS ==== #
-# submit <experiment> <dataset> [<checkpoint>]
-#   experiment : "zero_shot" | "experiment_A" | "experiment_B"
-#   dataset    : Hemorrhage | TemporalAtrophy | FrontalAtrophy
-#   checkpoint : checkpoint-100 | checkpoint-200 | checkpoint-300  (omit for zero-shot)
-experiment_name="ALL_LAYERS_SOFT_BAND_COL"
-# submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 0
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 1
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 1
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 7
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 7
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 42
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 42
-submit "${experiment_name}" "FrontalAtrophy" "checkpoint-souped" 123
-submit "${experiment_name}" "TemporalAtrophy" "checkpoint-souped" 123
-
-
+# ==== Per-fold + ensemble single-task evals ==== #
+for exp in "${EXPERIMENTS[@]}"; do
+    for ds in "${DATASETS[@]}"; do
+        for slot in "${SLOTS[@]}"; do
+            submit "$exp" "$ds" "$slot" "$CKPT"
+        done
+    done
+done

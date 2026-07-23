@@ -1,18 +1,12 @@
 # Environment
-.venv
-.claude
 .vscode
-dymerge/
 
 # Cache/Log directories
-scratch/
-.cursor/
 __pycache__/
 logs/
 save_folder/
 vllm_cache/
 wandb/
-ARCHIVE/
 
 # Notebooks
 notebooks/
@@ -26,6 +20,3 @@ dataset/
 
 # Results
 results/
-
-# Experiments
-analysis/

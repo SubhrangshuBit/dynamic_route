@@ -1,14 +1,13 @@
 #!/bin/bash -l
-# scripts/MAIN.sh — Submit training jobs across multiple seeds.
-# Each seed x dataset combination is an independent qsub job with its own
+# scripts/MAIN.sh — Submit K-fold training jobs.
+# Each fold x dataset combination is an independent qsub job with its own
 
 set -euo pipefail
-cd /projectnb/vkolagrp/sbit/dynamic_route
 
 submit() {
-    local exp="$1" ds="$2" seed="$3"
-    local job_name="TR_${exp}_${ds}_seed${seed}"
-    local log_dir="logs/${exp}/${ds}/seed${seed}"
+    local exp="$1" ds="$2" fold="$3"
+    local job_name="TR_${exp}_${ds}_fold${fold}"
+    local log_dir="logs/${exp}/${ds}/fold${fold}"
     mkdir -p "$log_dir"
 
     qsub \
@@ -19,18 +18,18 @@ submit() {
         -pe omp 16 \
         -m  bea \
         -l  gpus=1 \
-        -l  gpu_memory=48G \
+        -l  gpu_memory=96G \
         -l  h_rt=12:00:00 \
         << EOF
 #!/bin/bash -l
 cd /projectnb/vkolagrp/sbit/dynamic_route
+mkdir -p logs/${exp}
 
+module load miniconda
 module load cuda/12.8
 module load gcc/12.2.0
-module load python3/3.12.4
 module load openmpi
-module load uv
-source dymerge/bin/activate
+conda activate train
 
 export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data            # NLTK data
 export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface                   # Hugging Face home
@@ -55,18 +54,22 @@ accelerate launch \\
   --mixed_precision bf16 \\
   --deepspeed_config_file configs/deepspeed/ds_config.json \\
   main.py \\
-    --seed ${seed} \\
+    --fold ${fold} \\
     --dataset_name ${ds} \\
     --experiment_name ${exp}
 EOF
-    echo "Submitted: $job_name (seed=${seed})"
+    echo "Submitted: $job_name (fold=${fold})"
 }
 
-# ==== Submit across 3 seeds ==== #
-# submit <experiment_base> <dataset> <seed>
+# ==== Submit K-fold jobs (folds replace seeds) ==== #
+# submit <experiment_base> <dataset> <fold>
 #   experiment_base : base experiment name
-#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | WhiteMatterHyperintensity
-#   seed            : integer seed
-for seed in 0; do
-    submit "ALL_LAYERS_SOFT_BAND_COL" "Hemorrhage" "$seed"
+#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | BMC | BSH | LHMC
+#   fold            : k-fold index (0..K-1); RNG seed stays fixed at the config `seed`
+# Run lib/data/make_kfolds.py once beforehand to materialise the fold splits
+# (--dataset naccqa for the NACC tasks, --dataset clinicalqa for BMC/BSH/LHMC).
+for fold in 0 1 2; do
+    for ds in BMC; do
+        submit "B1_3CV" "$ds" "$fold"
+    done
 done

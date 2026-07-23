@@ -131,15 +131,24 @@ EXPERIMENT_GROUPS = [
             # 123: {"ckpts": {"Hemorrhage": 200, "TemporalAtrophy": 220, "FrontalAtrophy": 360}},
         },
     },
+    # ALL_LAYERS_SOFT_BAND_COL now runs 3-fold CV (folds replace seeds). Two views:
+    #   - per-fold merges  -> mean±SD across folds0..2 (the variance estimate, goal d)
+    #   - fold_ensemble    -> the bagged adapter merged once (the headline, goals a-c)
     {
         "group": "ALL_LAYERS_SOFT_BAND_COL",
+        "label": "ALL_LAYERS_SOFT_BAND_COL (3-fold)",
         "lora_location": "Top-K (max=5+min=5)",
         "grad_desc": "PGD",
-        "seeds": {
-            0: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
-            1: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
-            7: {"ckpts": {"Hemorrhage": "souped", "TemporalAtrophy": "souped", "FrontalAtrophy": "souped"}},
-        },
+        "axis": "fold",
+        "folds": ["fold0", "fold1", "fold2"],
+    },
+    {
+        "group": "ALL_LAYERS_SOFT_BAND_COL",
+        "label": "ALL_LAYERS_SOFT_BAND_COL (fold-ensemble)",
+        "lora_location": "Top-K (max=5+min=5)",
+        "grad_desc": "PGD",
+        "axis": "fold",
+        "folds": ["fold_ensemble"],
     },
 ]
 
@@ -152,26 +161,35 @@ def _exists(p):
     return p if p.is_file() else None
 
 
-def ft_path(group, seed, ds, ck):
+def _slot_dir(slot):
+    """Directory token for a repeat slot: ``seed{N}`` for legacy int seeds, or the fold
+    slot string ('fold0', 'fold_ensemble') for K-fold runs."""
+    return slot if isinstance(slot, str) else f"seed{slot}"
+
+
+def ft_path(group, slot, ds, ck):
     if ck is None:
         return None
-    p = RESULTS_DIR / group / ds / f"seed{seed}" / f"{MODEL_STEM}_lora=True" / f"checkpoint_{ck}" / "qa_metrics.json"
+    p = RESULTS_DIR / group / ds / _slot_dir(slot) / f"{MODEL_STEM}_lora=True" / f"checkpoint_{ck}" / "qa_metrics.json"
     return _exists(p)
 
 
-def _merge_tag(algo, ckpts):
-    inner = "_".join(f"{ds}@{ckpts[ds]}" for ds in ADAPTER_DATASETS)
+def _merge_tag(algo, slot, ckpts):
+    # K-fold merged tags embed the slot (see utils.lora._extract_lora_tag) so each fold's
+    # merged model lives in its own dir; seed runs keep the slot-less "{ds}@{ckpt}" tag.
+    is_fold = isinstance(slot, str) and slot.startswith("fold")
+    inner = "_".join(f"{ds}@{slot}-{ckpts[ds]}" if is_fold else f"{ds}@{ckpts[ds]}" for ds in ADAPTER_DATASETS)
     return f"{algo}_{inner}"
 
 
-def merged_path(group, seed, ds, algo_short, ckpts):
-    tag = _merge_tag(algo_short, ckpts)
+def merged_path(group, slot, ds, algo_short, ckpts):
+    tag = _merge_tag(algo_short, slot, ckpts)
     p = (
         RESULTS_DIR
         / group
         / "merged_norm=False"
         # / "density0.2_wt1.0"
-        / f"seed{seed}"
+        / _slot_dir(slot)
         / f"{MODEL_STEM}_merged"
         / tag
         / ds
@@ -259,11 +277,17 @@ def collect():
     qtype_raw = []
 
     for grp in EXPERIMENT_GROUPS:
-        group = grp["group"]
+        group = grp["group"]                    # results/<group>/ dir (raw experiment name)
+        group_disp = grp.get("label", group)    # display name (disambiguates fold views)
         lora_loc = grp["lora_location"]
         grad_desc = grp["grad_desc"]
-        seeds_cfg = grp["seeds"]
-        seeds = list(seeds_cfg.keys())
+        # "seeds" here is the generic repeat axis: legacy int seeds, or K-fold slots.
+        if grp.get("axis") == "fold":
+            seeds = grp["folds"]  # e.g. ["fold0","fold1","fold2"] or ["fold_ensemble"]
+            seeds_cfg = {s: {"ckpts": {ds: "souped" for ds in ADAPTER_DATASETS}} for s in seeds}
+        else:
+            seeds_cfg = grp["seeds"]
+            seeds = list(seeds_cfg.keys())
 
         for algo_label, algo_short, _ in ALGO_CONFIGS:
 
@@ -283,7 +307,7 @@ def collect():
                     if m is not None:
                         raw_rows.append(
                             {
-                                "Group": group,
+                                "Group": group_disp,
                                 "LoRA Location": lora_loc,
                                 "Grad Desc": grad_desc,
                                 "Seed": seed,
@@ -298,7 +322,7 @@ def collect():
                         for qt, qt_info in m["per_type"].items():
                             qtype_raw.append(
                                 {
-                                    "Group": group,
+                                    "Group": group_disp,
                                     "LoRA Location": lora_loc,
                                     "Grad Desc": grad_desc,
                                     "Seed": seed,
@@ -313,7 +337,7 @@ def collect():
 
             # ── Aggregate across seeds → summary row ──────────────────────────
             row = {
-                "Group": group,
+                "Group": group_disp,
                 "LoRA Location": lora_loc,
                 "Grad Desc": grad_desc,
                 "Algorithm": algo_label,
@@ -390,7 +414,7 @@ def collect():
                 n_val = next((n for n in ns if n is not None), None)
                 qtype_rows.append(
                     {
-                        "Group": group,
+                        "Group": group_disp,
                         "LoRA Location": lora_loc,
                         "Grad Desc": grad_desc,
                         "Algorithm": algo_label,

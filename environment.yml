@@ -1,0 +1,176 @@
+# ==== environment.yml  —  Qwen3.5-4B training on NVIDIA L40S (CUDA 12.8) ==== #
+#
+# Notes
+# (1) CUDA 12.8 everywhere.  The plain PyPI `torch` wheel is a CUDA-13 build, so
+#     torch/torchvision are taken from the cu128 index (see --extra-index-url in
+#     the pip section).  torch 2.11.0 is the newest release with cu128 wheels;
+#     it pulls in the CUDA 12.8.1 runtime libs (cuda-toolkit==12.8.1,
+#     nvidia-cudnn-cu12, nccl-cu12) and requires triton==3.6.0.
+# (2) The conda nvcc toolchain below is only for source/JIT builds — DeepSpeed's
+#     cpu_adam, causal-conv1d, flash-attn.  The pip CUDA runtime torch installs
+#     ships libraries but no compiler.  It pins CUDA 12.8 to match (1).
+# (3) Qwen3.5 is a hybrid linear/full-attention model: without causal-conv1d and
+#     flash-linear-attention, transformers silently falls back to a much slower
+#     pure-torch path for the linear-attention layers.  Both are source/kernel
+#     builds, installed after the env is created (see the tail of this file).
+# (4) Run tracking is W&B (`log_save_platform: wandb`); set it to `none` to disable.
+# (5) torchcodec is not optional.  transformers' BaseVideoProcessor.fetch_videos
+#     hardcodes backend="torchcodec" and silently falls back to torchvision when
+#     it is missing — but torchvision 0.26 removed torchvision.io.read_video, so
+#     that fallback raises AttributeError inside the dataloader workers.  There
+#     is no way to pass a different backend through processor(...).  It decodes
+#     on CPU here, so no NVDEC-capable GPU is required.
+# (6) AFTER creating the env, install the loader-path hook (one-time):
+#
+#       mkdir -p "$CONDA_PREFIX"/etc/conda/{activate,deactivate}.d
+#       cat > "$CONDA_PREFIX/etc/conda/activate.d/zzz-ld_library_path.sh" <<'EOF'
+#       export _TRAIN_ENV_LD_BACKUP="${LD_LIBRARY_PATH-__unset__}"
+#       export LD_LIBRARY_PATH="${CONDA_PREFIX}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+#       EOF
+#       cat > "$CONDA_PREFIX/etc/conda/deactivate.d/zzz-ld_library_path.sh" <<'EOF'
+#       if [ "${_TRAIN_ENV_LD_BACKUP-__unset__}" = "__unset__" ]; then
+#           unset LD_LIBRARY_PATH
+#       else
+#           export LD_LIBRARY_PATH="${_TRAIN_ENV_LD_BACKUP}"
+#       fi
+#       unset _TRAIN_ENV_LD_BACKUP
+#       EOF
+#
+#     torchcodec is a pip wheel with no RPATH into the env, so without this it
+#     cannot find the conda ffmpeg libs; and conda's libstdc++ (15.2.0) must
+#     come ahead of the gcc/12.2.0 module's on LD_LIBRARY_PATH, which lacks the
+#     CXXABI_1.3.15 that ffmpeg's libopenvino.so needs.  Symptom of a missing
+#     hook: "Could not load libtorchcodec ... libavutil.so.60: cannot open
+#     shared object file" from inside the dataloader workers.
+#
+# Create with:
+#     conda env create -f environment.yml && conda activate train
+name: train
+channels:
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  # ---- CUDA 12.8 compiler toolchain, nvcc + cuRAND dev symlink (nvidia channel) ----
+  # See note (2). Pulls in a matching gcc/g++ toolchain as transitive deps automatically.
+  - cuda-nvcc=12.8.93
+  - libcurand-dev=10.3.9.90
+  # ---- base system / interpreter (no CUDA runtime here on purpose) ----
+  - _libgcc_mutex=0.1
+  - _openmp_mutex=5.1
+  - bzip2=1.0.8
+  - ca-certificates=2026.3.19
+  - certifi=2026.4.22
+  # torchcodec dlopens these FFmpeg shared libs at import (supports FFmpeg 4-8);
+  # see note (5). Needs the shared-library build, which conda-forge ffmpeg is.
+  - ffmpeg=8.0.1
+  - ld_impl_linux-64=2.44
+  - libexpat=2.7.5
+  - libffi=3.4.8
+  - libgcc=15.2.0
+  - libgcc-ng=15.2.0
+  - libgomp=15.2.0
+  - libnl=3.11.0            # kept: RDMA/InfiniBand for multi-GPU NCCL
+  - libnsl=2.0.0
+  - libstdcxx=15.2.0
+  - libuuid=1.41.5
+  - libxcb=1.17.0
+  - libzlib=1.3.1
+  - ncurses=6.5
+  - openssl=3.5.6
+  - packaging=26.0
+  - pip=26.0.1
+  - pthread-stubs=0.3
+  - python=3.11.15
+  - rdma-core=61.0          # kept: RDMA/InfiniBand for multi-GPU NCCL
+  - readline=8.3
+  - sqlite=3.51.2
+  - tk=8.6.15
+  - tzdata=2026a
+  - wheel=0.46.3
+  - xorg-libx11=1.8.12
+  - xorg-libxau=1.0.12
+  - xorg-libxdmcp=1.1.5
+  - xorg-xorgproto=2024.1
+  - xz=5.8.2
+  - zlib=1.3.1
+  - pip:
+      # Only these indexes carry the +cuXXX builds; everything else resolves from
+      # PyPI.  The exact +cu128 / +cu129 pins below decide which index wins.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - --extra-index-url https://download.pytorch.org/whl/cu129
+
+      # ---- PyTorch stack: CUDA 12.8 wheels (L40S / sm_89) ----
+      - torch==2.11.0+cu128
+      - torchvision==0.26.0+cu128
+      - triton==3.6.0           # exact version torch 2.11.0 requires
+      - setuptools==81.0.0      # torch 2.11.0 requires setuptools<82
+
+      # ---- Video decoding backend (REQUIRED, see note 5) ----
+      # cu129, not cu128: torchcodec's cu128 builds stop at 0.9.1, which predates
+      # the 0.12+ ABI-stable-from-torch-2.11 line.  The cu129 build links
+      # libnvrtc.so.12 — the same SONAME the cu128 runtime provides — so it loads
+      # fine here.  The plain PyPI wheel does NOT: it is the CUDA-13 build and
+      # dies on `libnvrtc.so.13: cannot open shared object file`.
+      - torchcodec==0.15.0+cu129
+
+      # ---- HuggingFace training stack ----
+      - transformers==5.14.1
+      - tokenizers==0.22.2      # transformers 5.14.1 caps tokenizers<=0.23.0 (0.23.0 was never released)
+      - accelerate==1.14.0
+      - peft==0.19.1
+      - safetensors==0.8.0
+      - huggingface-hub==1.24.0
+
+      # ---- Run tracking (lib/trainer.py::_FilteredWandbCallback) ----
+      - wandb==0.28.1
+
+      # ---- DeepSpeed (ZeRO-3, see ds_zero3.json) ----
+      # Requires the conda cuda-nvcc + libcurand-dev deps above to JIT-build
+      # cpu_adam (see note 2).  Brings in einops/ninja/psutil/py-cpuinfo/pydantic.
+      - deepspeed==0.19.2
+
+      # ---- Qwen3.5 linear-attention kernels (see note 3) ----
+      - flash-linear-attention==0.5.1
+      - einops==0.8.2
+
+      # ---- Video / imaging pipeline (utils/video.py) ----
+      - decord==0.6.0
+      - imageio==2.37.4
+      - imageio-ffmpeg==0.6.0
+      - opencv-python==4.13.0.92
+      - pillow==12.3.0
+      - nibabel==5.4.2
+
+      # ---- Numerics, metrics, plotting ----
+      - numpy==2.4.4            # 2.5.x requires python>=3.12
+      - pandas==3.0.3
+      - scikit-learn==1.8.0
+      - matplotlib==3.10.9
+      - ckatorch==1.0.3         # attr/compute_cka.py (pulls seaborn)
+
+      # ---- Misc ----
+      - pyyaml==6.0.3
+      - tqdm==4.67.3
+      - openai==2.46.0          # lib/data/* QA generation, eval/evaluate_vllm.py
+
+      # ---- Source builds: run AFTER `conda activate train` ----
+      # Use scripts/BUILD_KERNELS.sh — it sets the CPU budget correctly for SCC.
+      #
+      #   qsub scripts/BUILD_KERNELS.sh
+      #
+      # Both need the conda nvcc from above and a working torch install, hence
+      # --no-build-isolation.  Neither needs a GPU: TORCH_CUDA_ARCH_LIST drives
+      # codegen, so the build job can queue without one.
+      #
+      # CPU budget (this is what gets these jobs killed on SCC): total load is
+      # MAX_JOBS * nvcc --threads, NOT MAX_JOBS.  flash-attn defaults
+      # NVCC_THREADS=4, so MAX_JOBS=8 asks for ~32 cores; causal-conv1d
+      # hardcodes --threads 4 with no env override.  Keep
+      # MAX_JOBS * NVCC_THREADS <= NSLOTS, and never use $(nproc) — it reports
+      # the whole node, not the slots the job was allocated.
+      #
+      # flash-attn backs attn_implementation: "flash_attention_2" in the train
+      # configs.  Upstream's v2.8.3 wheels stop at cp311+torch2.8, so there is
+      # nothing prebuilt for torch 2.11+cu128 and it compiles from source
+      # (~30-60+ min).  Drop it and set attn_implementation: "sdpa" to skip.

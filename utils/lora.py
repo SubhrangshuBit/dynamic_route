@@ -83,7 +83,8 @@ def _extract_lora_tag(adapter_path):
     """
     Extract a '{dataset_name}@{checkpoint_num}' tag from an adapter path.
 
-    Expects paths of the form .../checkpoints/{experiment}/{dataset}/seed{N}/checkpoint-{K}.
+    Expects paths of the form .../checkpoints/{experiment}/{dataset}/seed{N}/checkpoint-{K}
+    or the K-fold layout .../{dataset}/fold{i}/checkpoint-souped (and .../fold_ensemble/...).
     Falls back to the last path component if the checkpoint pattern is not found.
     """
     parts = os.path.normpath(os.path.abspath(adapter_path)).split(os.sep)
@@ -94,6 +95,13 @@ def _extract_lora_tag(adapter_path):
             # Immediate parent is seed{N} — step up to the dataset directory.
             if parent.startswith("seed") and parent[4:].isdigit() and i >= 2:
                 dataset_name = parts[i - 2]
+            # Immediate parent is a K-fold slot (fold0../fold_ensemble) — step up to the
+            # dataset dir and keep the slot in the ckpt tag so each fold merges to its own
+            # dir.  get_merged_path caches by tag; a slot-less tag would make later folds
+            # reuse the first fold's merged model and collapse the per-fold variance.
+            elif parent.startswith("fold") and i >= 2:
+                dataset_name = parts[i - 2]
+                ckpt_num = f"{parent}-{ckpt_num}"
             else:
                 dataset_name = parent
             return f"{dataset_name}@{ckpt_num}"
