@@ -16,29 +16,13 @@ import os
 from pathlib import Path
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-CKPT_METRIC = "eval_clinical_balanced_accuracy"
+CKPT_METRIC = "eval_clinical_mcc"
 PROJECT_ROOT = Path("/projectnb/vkolagrp/sbit/dynamic_route")
 
 EXPERIMENTS = {
-    "MULTI_TASK": {
-        "datasets": ["multitask"],
-        "seeds": [0, 1, 7, 42, 123],
-    },
-    "ALL_LORA": {
-        "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
-        "seeds": [0, 1, 7, 42, 123],
-    },
-    "Linear_LoRA": {
-        "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
-        "seeds": [0, 1, 7, 42, 123],
-    },
-    "GRAM_K5": {
-        "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
-        "seeds": [0, 1, 7, 42, 123],
-    },
-    "ALL_LAYERS_SOFT_BAND_COL": {
-        "datasets": ["Hemorrhage", "TemporalAtrophy", "FrontalAtrophy"],
-        "seeds": [0, 1, 7, 42, 123],
+    "B1_3CV": {
+        "datasets": ["Hemorrhage", "TemporalAtrophy", "Infarcts"],
+        "folds": [0],
     },
 }
 
@@ -50,7 +34,7 @@ def _latest_trainer_state(ckpt_base: Path) -> dict | None:
     if not ckpt_base.is_dir():
         return None
     ckpts = sorted(
-        (d for d in ckpt_base.iterdir() if d.is_dir() and d.name.startswith("checkpoint-")),
+        (d for d in ckpt_base.iterdir() if d.is_dir() and d.name.startswith("checkpoint-") and "souped" not in d.name),
         key=lambda p: int(p.name.split("-")[-1]),
     )
     for ckpt in reversed(ckpts):
@@ -62,7 +46,7 @@ def _latest_trainer_state(ckpt_base: Path) -> dict | None:
 
 
 def _eval_history(state: dict) -> list[dict]:
-    """Return list of {step, bacc, acc, f1, loss} dicts from log_history."""
+    """Return list of {step, mcc, acc, f1, loss} dicts from log_history."""
     entries = []
     for e in state.get("log_history", []):
         if CKPT_METRIC not in e:
@@ -70,7 +54,7 @@ def _eval_history(state: dict) -> list[dict]:
         entries.append(
             {
                 "step": e["step"],
-                "bacc": round(e[CKPT_METRIC] * 100, 2),
+                "mcc": round(e[CKPT_METRIC], 2),
                 "acc": round(e.get("eval_accuracy", float("nan")) * 100, 2),
                 "f1": round(e.get("eval_macro_f1", float("nan")) * 100, 2),
                 "loss": round(e.get("eval_loss", float("nan")), 4),
@@ -79,24 +63,24 @@ def _eval_history(state: dict) -> list[dict]:
     return entries
 
 
-def scan(exp_name: str, datasets: list[str], seeds: list[int]) -> list[dict]:
+def scan(exp_name: str, datasets: list[str], folds: list[int]) -> list[dict]:
     """Return one dict per (dataset, seed) with full eval history + best step."""
     rows = []
     for ds in datasets:
-        for seed in seeds:
-            ckpt_base = PROJECT_ROOT / "save_folder" / "checkpoints" / exp_name / ds / f"seed{seed}"
+        for fold in folds:
+            ckpt_base = PROJECT_ROOT / "save_folder" / "checkpoints" / exp_name / ds / f"fold{fold}"
             state = _latest_trainer_state(ckpt_base)
 
             if state is None:
                 rows.append(
                     dict(
                         dataset=ds,
-                        seed=seed,
+                        fold=fold,
                         current_step=0,
                         max_steps=None,
                         history=[],
                         best_step=None,
-                        best_bacc=None,
+                        best_mcc=None,
                     )
                 )
                 continue
@@ -110,77 +94,77 @@ def scan(exp_name: str, datasets: list[str], seeds: list[int]) -> list[dict]:
             best_metric = state.get("best_metric")
             if best_ckpt_str and best_metric is not None:
                 best_step = int(Path(best_ckpt_str).name.split("-")[-1])
-                best_bacc = round(float(best_metric) * 100, 2)
+                best_mcc = round(float(best_metric) * 100, 2)
             elif history:
-                best = max(history, key=lambda e: e["bacc"])
-                best_step, best_bacc = best["step"], best["bacc"]
+                best = max(history, key=lambda e: e["mcc"])
+                best_step, best_mcc = best["step"], best["mcc"]
             else:
-                best_step, best_bacc = None, None
+                best_step, best_mcc = None, None
 
             rows.append(
                 dict(
                     dataset=ds,
-                    seed=seed,
+                    fold=fold,
                     current_step=current_step,
                     max_steps=max_steps,
                     history=history,
                     best_step=best_step,
-                    best_bacc=best_bacc,
+                    best_mcc=best_mcc,
                 )
             )
     return rows
 
 
-# ── Display ────────────────────────────────────────────────────────────────────
+# ==== Display ====
 
 
 def print_all(rows: list[dict], exp_name: str) -> None:
     datasets = list(dict.fromkeys(r["dataset"] for r in rows))
-    seeds = sorted(set(r["seed"] for r in rows))
+    folds = sorted(set(r["fold"] for r in rows))
 
     print(f"\n{'='*80}")
     print(f"  Experiment: {exp_name}")
     print(f"{'='*80}")
 
     for ds in datasets:
-        ds_rows = {r["seed"]: r for r in rows if r["dataset"] == ds}
+        ds_rows = {r["fold"]: r for r in rows if r["dataset"] == ds}
         print(f"\n  Dataset: {ds}")
         print(f"  {'─'*76}")
 
         # ── Per-seed step tables ──────────────────────────────────────────────
-        for seed in seeds:
-            r = ds_rows.get(seed)
+        for fold in folds:
+            r = ds_rows.get(fold)
             if r is None:
                 continue
 
             pct = (r["current_step"] / r["max_steps"] * 100) if r["max_steps"] else 0
             status = f"step {r['current_step']}/{r['max_steps'] or '?'} ({pct:.0f}%)"
-            print(f"\n  Seed {seed}  |  {status}")
+            print(f"\n  Fold {fold}  |  {status}")
 
             if not r["history"]:
                 print("    (no eval checkpoints yet)")
                 continue
 
-            hdr = f"    {'Step':>6}  {'BAcc%':>7}  {'Acc%':>7}  {'F1%':>7}  {'Loss':>8}"
+            hdr = f"    {'Step':>6}  {'mcc%':>7}  {'Acc%':>7}  {'F1%':>7}  {'Loss':>8}"
             print(hdr)
             print("    " + "-" * (len(hdr) - 4))
             for e in r["history"]:
                 marker = "  ◀ best" if e["step"] == r["best_step"] else ""
                 print(
-                    f"    {e['step']:>6}  {e['bacc']:>7.2f}  {e['acc']:>7.2f}  {e['f1']:>7.2f}  {e['loss']:>8.4f}{marker}"
+                    f"    {e['step']:>6}  {e['mcc']:>7.2f}  {e['acc']:>7.2f}  {e['f1']:>7.2f}  {e['loss']:>8.4f}{marker}"
                 )
 
         # ── Best-checkpoint summary across seeds ──────────────────────────────
         print(f"\n  Best checkpoint summary for {ds}:")
-        print(f"  {'Seed':>6}  {'Best step':>10}  {'Val BAcc%':>10}  {'Progress':>14}")
+        print(f"  {'Seed':>6}  {'Best step':>10}  {'Val mcc%':>10}  {'Progress':>14}")
         print("  " + "-" * 46)
-        for seed in seeds:
-            r = ds_rows.get(seed, {})
+        for fold in folds:
+            r = ds_rows.get(fold, {})
             if not r or r["best_step"] is None:
-                print(f"  {seed:>6}  {'—':>10}  {'—':>10}  {'not started':>14}")
+                print(f"  {fold:>6}  {'—':>10}  {'—':>10}  {'not started':>14}")
             else:
                 pct = (r["current_step"] / r["max_steps"] * 100) if r["max_steps"] else 0
-                print(f"  {seed:>6}  {r['best_step']:>10}  {r['best_bacc']:>10.2f}  {pct:>13.0f}%")
+                print(f"  {fold:>6}  {r['best_step']:>10}  {r['best_mcc']:>10.2f}  {pct:>13.0f}%")
 
     print(f"\n{'='*80}\n")
 
@@ -195,7 +179,7 @@ def main() -> None:
         "--datasets", nargs="+", default=None, help="Datasets to scan (default: all for the experiment)"
     )
     parser.add_argument(
-        "--seeds", nargs="+", type=int, default=None, help="Seeds to scan (default: all for the experiment)"
+        "--folds", nargs="+", type=int, default=None, help="Seeds to scan (default: all for the experiment)"
     )
     args = parser.parse_args()
 
@@ -206,9 +190,9 @@ def main() -> None:
         parser.error(f"Unknown experiment '{args.experiment}'. Known: {list(EXPERIMENTS)}")
 
     datasets = args.datasets or cfg["datasets"]
-    seeds = args.seeds or cfg["seeds"]
+    folds = args.folds or cfg["folds"]
 
-    rows = scan(args.experiment, datasets, seeds)
+    rows = scan(args.experiment, datasets, folds)
     print_all(rows, args.experiment)
 
 

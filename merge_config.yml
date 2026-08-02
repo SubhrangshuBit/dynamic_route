@@ -22,29 +22,13 @@ lora_path: [
 
 # Optional: merge multiple LoRA adapters (LINEAR / TIES / DARE-TIES)
 lora_merge_density: 1.0
-lora_merge_weights: [1.0, 1.0, 1.0]
-lora_merge_combination_type: "ties"
+lora_merge_weights: [0.333, 0.333, 0.333]
+lora_merge_combination_type: "linear"
 
 # Optional: normalise each adapter's task vector to a shared per-layer
 # Frobenius norm before merging.  Prevents a high-magnitude adapter from
-# dominating the additive sum (τ₁ + τ₂ + τ₃).  Recommended when the
-# magnitude-proportion table shows large frac imbalances (> ~0.5 for one task).
+# dominating the additive sum.
 lora_normalize_task_vectors: False
-
-# Optional: per-scope lambda applied to the merged adapter after
-# add_weighted_adapter.  Vision encoder blocks are very orthogonal
-# (cos-sim < 0.005) and can be merged at full strength; LM attention layers
-# show more interference (up to 0.027) and benefit from a smaller λ to damp
-# destructive cancellation.  Set vis: 1.0 and tune lm: between 0.5 and 1.0.
-# Comment out or remove this key to skip scope-aware scaling entirely.
-# lora_scope_lambda:
-#   vis: 1.0
-#   lm: 0.7
-
-# DO NOT: unfreeze vision components alongside LoRA
-train_vision_encoder: False
-train_vision_merger: False
-
 
 # =============================================================================
 # Dataset

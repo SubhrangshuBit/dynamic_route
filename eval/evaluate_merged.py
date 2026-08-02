@@ -44,7 +44,7 @@ from lib.trainer import build_video_content
 from utils.io import load_config, CustomStream, pretty_print_qa, seed_everything
 from utils.text import extract_answer_by_type
 from utils.metrics import compute_metrics, compute_qa_metrics, compute_clinical_metrics
-from utils.lora import _get_model_limits, _extract_lora_tag, _normalize_task_vectors, _apply_scope_lambda
+from utils.lora import _get_model_limits, _extract_lora_tag, _normalize_task_vectors
 
 # =============================================================================
 # Model loading
@@ -87,13 +87,13 @@ def load_model_and_processor(args, accelerator):
     )
 
     if len(lora_paths) == 1:
-        model = PeftModel.from_pretrained(model, lora_paths[0])
+        model = PeftModel.from_pretrained(model, lora_paths[0], torch_device="cpu")
     else:
-        model = PeftModel.from_pretrained(model, lora_paths[0], adapter_name="adapter_0")
+        model = PeftModel.from_pretrained(model, lora_paths[0], adapter_name="adapter_0", torch_device="cpu")
         adapter_names = ["adapter_0"]
         for idx, apath in enumerate(lora_paths[1:], start=1):
             name = f"adapter_{idx}"
-            model.load_adapter(apath, adapter_name=name)
+            model.load_adapter(apath, adapter_name=name, torch_device="cpu")
             adapter_names.append(name)
 
         weights = list(args.lora_merge_weights) if args.lora_merge_weights else [1.0] * len(adapter_names)
@@ -115,12 +115,6 @@ def load_model_and_processor(args, accelerator):
             density=args.lora_merge_density,
         )
         model.set_adapter("merged_adapter")
-
-        # ── Optional: per-scope lambda scaling after merging ──────────────────
-        scope_lambda = getattr(args, "scope_lambda", None)
-        if scope_lambda:
-            accelerator.print(f"[merge] Applying scope lambda: {scope_lambda} ...")
-            _apply_scope_lambda(model, "merged_adapter", scope_lambda)
 
     accelerator.print("Merging LoRA weights into base model ...")
     model = model.merge_and_unload()

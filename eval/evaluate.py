@@ -73,13 +73,13 @@ def load_model_and_processor(args, accelerator):
         accelerator.print(f"Loading LoRA adapter(s): {lora_paths}")
 
         if len(lora_paths) == 1:
-            model = PeftModel.from_pretrained(model, lora_paths[0])
+            model = PeftModel.from_pretrained(model, lora_paths[0], torch_device="cpu")
         else:
-            model = PeftModel.from_pretrained(model, lora_paths[0], adapter_name="adapter_0")
+            model = PeftModel.from_pretrained(model, lora_paths[0], adapter_name="adapter_0", torch_device="cpu")
             adapter_names = ["adapter_0"]
             for idx, apath in enumerate(lora_paths[1:], start=1):
                 name = f"adapter_{idx}"
-                model.load_adapter(apath, adapter_name=name)
+                model.load_adapter(apath, adapter_name=name, torch_device="cpu")
                 adapter_names.append(name)
             weights = [1.0] * len(adapter_names)
             model.add_weighted_adapter(adapter_names, weights, "merged_adapter", combination_type="linear")
@@ -355,13 +355,13 @@ def main(args, dataset, model, processor, video_folder, accelerator):
                 or "unknown"
             )
 
-            if accelerator.is_main_process:
-                pretty_print_qa(
-                    prompt_text=json.dumps(prompts[idx], indent=2, default=str),
-                    model_output=response_text,
-                    prediction=pred,
-                    header=f"Sample {sample['id']} | rank={rank} | type={qt_id} ({qt})",
-                )
+            # if accelerator.is_main_process:
+            #     pretty_print_qa(
+            #         prompt_text=json.dumps(prompts[idx], indent=2, default=str),
+            #         model_output=response_text,
+            #         prediction=pred,
+            #         header=f"Sample {sample['id']} | rank={rank} | type={qt_id} ({qt})",
+            #     )
 
             local_predictions.append(pred)
             local_ground_truths.append(sample["qa"]["Answer"])

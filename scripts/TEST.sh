@@ -1,3 +1,6 @@
+#!/bin/bash -l
+
+cd /projectnb/vkolagrp/sbit/dynamic_route
 module load miniconda
 module load cuda/12.8
 module load gcc/12.2.0
@@ -17,7 +20,7 @@ export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json"           # Torch 
 export TOKENIZERS_PARALLELISM=false                                     # Disable tokenizer parallelism
 export PYTORCH_ALLOC_CONF=expandable_segments:True                      # Reduce memory fragmentation
 export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH                    # MPI shared libraries for DeepSpeed
-export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/
 
 NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES | NUM_GPUS=$NUM_GPUS"
@@ -27,7 +30,10 @@ accelerate launch \
   --num_machines 1 \
   --mixed_precision bf16 \
   --deepspeed_config_file configs/deepspeed/ds_config.json \
-  main.py \
-    --fold 0 \
-    --dataset_name Hemorrhage \
-    --experiment_name TEST
+  eval/evaluate.py \
+    --dataset_name  LHMC \
+    --dataset_path  dataset/clinicalqa/LHMC/LHMC_DATA_test.json \
+    --video_folder  vllm_cache/LHMC/ \
+    --seed          42 \
+    --use_lora True \
+    --lora_path save_folder/checkpoints/B1_3CV/LHMC/fold0/checkpoint-souped

@@ -1,7 +1,7 @@
 # ==== Experiment ==== #
 seed: 42
 dataset_name: "TemporalAtrophy"
-experiment_name: "ALL_LAYERS_SOFT_BAND_COL"
+experiment_name: "test"
 
 # ==== Model ==== #
 model_id: "Qwen/Qwen3.5-4B"
@@ -56,7 +56,7 @@ lora_proj_task_partition: true        # true = give each task a disjoint slice o
 lora_merge_task_set:                  # the a-prior set of tasks that will be merged
   - Hemorrhage
   - TemporalAtrophy
-  - FrontalAtrophy
+  - Infarcts
 lora_proj_reserve_top_m: 8            # reserve the top-m singular directions as shared "protected" space
 # NOTE — max_k sizes the kept subspace (and caps each task's band when task_partition=true).
 lora_proj_max_k: 1024                 # HIGH for column_space, LOW for null_space (see note above)
@@ -76,7 +76,7 @@ multitask_base_dir: "dataset/naccqa"
 multitask_tasks:
   - "Hemorrhage"
   - "TemporalAtrophy"
-  - "FrontalAtrophy"
+  - "Infarcts"
 
 # ==== MRI Configuration ==== #
 img_size: 128            # Frame resolution (pixels)
@@ -84,14 +84,14 @@ num_slice: 32            # Max slices selected per volume
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # ==== Training ==== #
-# Class labels used by the WeightedRandomSampler (must match RadiologyDataset.path_labels).
+# Class labels used by the DelayedWeightedSampler (must match RadiologyDataset.path_labels).
 answer_options: ["Normal", "Abnormal"]
 
-# WeightedRandomSampler draws (oversample_factor × dataset_size) samples per epoch.
-# >1 lets the undersampled majority class still get broad coverage while the
-# minority is oversampled.
-sampler_oversample_factor: 1.0
 class_weight_temp: 1.0
+
+# Optimizer steps to train on the natural label distribution before the weighted
+# sampler turns on (0 = weighted from step 0).  Draws per epoch are unchanged.
+sampler_warmup_steps: 0
 
 train_batch_size: 1
 train_max_len: 16384
@@ -106,9 +106,9 @@ lr_scheduler_type: "cosine"
 warmup_ratio: 0.10
 weight_decay: 0.10
 max_grad_norm: 0.5
-gradient_accumulation_steps: 16
+gradient_accumulation_steps: 8
 gradient_checkpointing: True
-early_stopping_patience: 7
+early_stopping_patience: 5
 
 # Precision (bf16 recommended)
 fp16: False
@@ -123,7 +123,7 @@ save_steps: 20
 save_total_limit: 3
 save_only_model: False
 checkpoint_retention: "best"
-logging_steps: 100
+logging_steps: 1
 log_save_platform: "wandb"
 wandb_project: "${experiment_name}"
 wandb_run_name: "${dataset_name}_${experiment_name}_fold${fold}"

@@ -86,14 +86,14 @@ num_slice: 32            # Max slices selected per volume
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # ==== Training ==== #
-# Class labels used by the WeightedRandomSampler (must match RadiologyDataset.path_labels).
+# Class labels used by the DelayedWeightedSampler (must match RadiologyDataset.path_labels).
 answer_options: ["Normal", "Abnormal"]
 
-# WeightedRandomSampler draws (oversample_factor × dataset_size) samples per epoch.
-# >1 lets the undersampled majority class still get broad coverage while the
-# minority is oversampled.
-sampler_oversample_factor: 1.0
 class_weight_temp: 1.0
+
+# Optimizer steps to train on the natural label distribution before the weighted
+# sampler turns on (0 = weighted from step 0).  Draws per epoch are unchanged.
+sampler_warmup_steps: 0
 
 train_batch_size: 1
 train_max_len: 16384

@@ -14,7 +14,7 @@ from collections import Counter
 
 import torch
 from transformers.integrations import WandbCallback
-from torch.utils.data import Dataset, WeightedRandomSampler
+from torch.utils.data import Dataset, Sampler
 from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
 
 from lib.model import snapshot_lora_parameters, project_lora_update, lora_subspace_penalty
@@ -131,6 +131,23 @@ class MRIVideoDataset(Dataset):
         return len(self.dataset)
 
     def __getitem__(self, idx):
+        # RadiologyDataset filters on JSON metadata only (non-empty 3Dimage + a modality
+        # name in ALL_MODALITIES); it never opens the files.  A record can pass that and
+        # still yield zero volumes at load time — every file 4D, missing, unreadable, or
+        # all-black slices, all of which aggregate_images skips.  With train_batch_size=1
+        # such a sample empties the batch and collate_fn raises, so walk forward to the
+        # next usable record instead of returning None.
+        n = len(self.dataset)
+        for offset in range(n):
+            item = self._build((idx + offset) % n)
+            if item is not None:
+                if offset:
+                    print(f"[dataset] index {idx} has no usable volume; substituted index {(idx + offset) % n}")
+                return item
+        raise RuntimeError("No record in the dataset produced a usable video")
+
+    def _build(self, idx):
+        """Build one sample, or None if the record yields no video."""
         example = self.dataset[idx]
         with tempfile.TemporaryDirectory(dir=self.video_folder) as tmpdir:
             content_chunks, videos, video_metadata = build_video_content(
@@ -191,18 +208,81 @@ def build_class_weights(labels, answer_options=("Normal", "Abnormal"), global_co
     return class_weights, [class_weights[lbl] for lbl in clean_labels]
 
 
-def build_weighted_sampler(sample_weights, num_samples=None):
-    """Build a WeightedRandomSampler from per-sample weights.
+class DelayedWeightedSampler(Sampler):
+    """Weighted sampler that only switches on after warmup_steps optimizer steps.
 
-    num_samples is the number of draws per epoch (defaults to len(sample_weights)).
-    Setting it above the dataset size gives the majority class fuller coverage even
-    while the minority is oversampled (see ``sampler_oversample_factor``).
+    The first phase draws indices uniformly, so the model sees the natural label
+    distribution while the LoRA adapter settles; once _SamplerWarmupCallback
+    reports global_step >= warmup_steps the draws become inverse-frequency
+    weighted.  Both phases draw one index per dataset item per epoch, so the
+    Trainer's step/epoch accounting is unaffected by the switch.  warmup_steps=0
+    skips the uniform phase entirely and is equivalent to a plain
+    torch WeightedRandomSampler with replacement.
+
+    Trainer builds the train dataloader once, so the phase has to live inside the
+    sampler; the phase is re-checked every check_every indices and the dataloader
+    prefetches a few batches ahead, making the boundary accurate to a handful of
+    micro-batches rather than exact.
     """
-    return WeightedRandomSampler(
-        weights=torch.tensor(sample_weights, dtype=torch.float64),
-        num_samples=num_samples or len(sample_weights),
-        replacement=True,
-    )
+
+    def __init__(self, sample_weights, warmup_steps=0, check_every=16):
+        self.weights = torch.as_tensor(sample_weights, dtype=torch.float64)
+        self.num_samples = self.weights.numel()
+        self.warmup_steps = int(warmup_steps)
+        self.check_every = max(int(check_every), 1)
+        self._global_step = 0
+
+    def set_step(self, global_step):
+        self._global_step = int(global_step)
+
+    @property
+    def weighted_active(self):
+        return self._global_step >= self.warmup_steps
+
+    def __len__(self):
+        return self.num_samples
+
+    def __iter__(self):
+        remaining = self.num_samples
+        # Warmup: uniform draws with replacement (same draw count as the weighted
+        # phase), re-checking the phase often enough that the switch can land mid-epoch.
+        while remaining > 0 and not self.weighted_active:
+            chunk = min(remaining, self.check_every)
+            yield from torch.randint(high=self.weights.numel(), size=(chunk,)).tolist()
+            remaining -= chunk
+        if remaining > 0:
+            yield from torch.multinomial(self.weights, remaining, replacement=True).tolist()
+
+
+class _SamplerWarmupCallback(TrainerCallback):
+    """Feed the global step to a DelayedWeightedSampler and announce the switch."""
+
+    def __init__(self, sampler):
+        self.sampler = sampler
+        self._announced = False
+
+    def _sync(self, state):
+        self.sampler.set_step(state.global_step)
+        if self.sampler.weighted_active and not self._announced:
+            if state.is_world_process_zero:
+                print(f"[sampler] step {state.global_step}: switching to weighted class sampling")
+            self._announced = True
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        # Keeps the phase correct when resuming from a checkpoint mid/after warmup.
+        self._sync(state)
+
+    def on_step_end(self, args, state, control, **kwargs):
+        self._sync(state)
+
+
+def build_weighted_sampler(sample_weights, warmup_steps=0):
+    """Build a weighted sampler from per-sample weights.
+
+    One draw per dataset item per epoch; warmup_steps > 0 delays the weighting
+    (see DelayedWeightedSampler).
+    """
+    return DelayedWeightedSampler(sample_weights, warmup_steps=warmup_steps)
 
 
 # =============================================================================
@@ -217,7 +297,7 @@ def wandb_enabled(config):
 class _FilteredWandbCallback(WandbCallback):
     """WandbCallback that logs only the metrics we care about.
 
-    Scalars are regrouped into ``train/`` and ``eval/`` families so they land in
+    Scalars are regrouped into train/ and eval/ families so they land in
     separate W&B panel sections instead of one flat list.
     """
 
@@ -230,7 +310,15 @@ class _FilteredWandbCallback(WandbCallback):
         remapped_logs = {}
         for key, val in (logs or {}).items():
             # Mapping evaluation logs
-            if key.startswith("eval_"):
+            if key.startswith("eval_") and key in [
+                "eval_loss",
+                "eval_accuracy",
+                "eval_macro_f1",
+                "eval_clinical_balanced_accuracy",
+                "eval_clinical_abnormal_accuracy",
+                "eval_clinical_normal_accuracy",
+                "eval_clinical_mcc",
+            ]:
                 remapped_logs[key.replace("eval_", "eval/")] = val
             # Mapping training logs
             else:
@@ -480,11 +568,12 @@ def trainer_loader(
             _, sample_weights = build_class_weights(
                 labels, answer_options=answer_options, t=config.get("class_weight_temp", 1)
             )
-    # Draw more samples per epoch than the dataset size so the undersampled
-    # majority class still gets broad coverage while the minority is oversampled.
-    oversample_factor = config.get("sampler_oversample_factor", 2.0)
-    num_samples = int(len(sample_weights) * oversample_factor) if labels else None
-    sampler = build_weighted_sampler(sample_weights, num_samples=num_samples) if labels else None
+    # >0 trains on the natural label distribution for this many optimizer steps before
+    # the inverse-frequency weighting kicks in.
+    sampler_warmup_steps = int(config.get("sampler_warmup_steps", 0) or 0)
+    sampler = build_weighted_sampler(sample_weights, warmup_steps=sampler_warmup_steps) if labels else None
+    if sampler_warmup_steps > 0 and sampler is not None:
+        print(f"Weighted sampling delayed until optimizer step {sampler_warmup_steps}")
 
     class QATrainer(Trainer):
         """Trainer with GPU cleanup, QA eval metrics, and filtered W&B logging."""
@@ -511,10 +600,8 @@ def trainer_loader(
             self._eval_path_labels: list = []
 
         def _get_train_sampler(self, train_dataset=None):
-            # Return the precomputed WeightedRandomSampler and let the base Trainer
+            # Return the precomputed DelayedWeightedSampler and let the base Trainer
             # build + accelerate.prepare the dataloader, so it is correctly sharded
-            # across DDP ranks (overriding get_train_dataloader with a raw DataLoader
-            # would skip preparation, duplicating data and inflating step/epoch counts).
             if self._sampler is not None:
                 return self._sampler
             return super()._get_train_sampler(train_dataset)
@@ -553,7 +640,7 @@ def trainer_loader(
                         {
                             "eval_accuracy": qa_overall["accuracy"],
                             "eval_macro_f1": qa_overall["macro_f1"],
-                            **per_type_metrics,
+                            # **per_type_metrics,
                             **{f"eval_clinical_{k}": v for k, v in clinical.items() if isinstance(v, float)},
                         }
                     )
@@ -597,6 +684,7 @@ def trainer_loader(
                 if self._proj_penalty_weight > 0:
                     pen = lora_subspace_penalty(self.model, normalize=self._proj_penalty_normalize)
                     loss = loss + self._proj_penalty_weight * pen.to(loss.dtype)
+                    # print(f"Adding subspace penalty: {self._proj_penalty_weight * pen.to(loss.dtype)}")
                     if self.state.global_step % self.args.logging_steps == 0 and (self.args.local_rank in (-1, 0)):
                         # Stash it for the next log() flush so it rides along with the
                         # other train scalars instead of needing its own wandb.log call.
@@ -702,10 +790,10 @@ def trainer_loader(
     base_output_dir = config.get("save_dir").format(dataset_name=config.get("dataset_name"))
     output_dir = os.path.join(base_output_dir, fold_tag) if fold_tag else base_output_dir
     has_eval = eval_dataset is not None
-    # Clinical metrics are available when path_labels exist (used for weighted sampling).
     has_clinical = labels is not None and has_eval
-    # Select on MCC: collapse-robust (~0 when the model predicts one class) and less
-    # noisy than balanced-accuracy on tiny abnormal counts; falls back to accuracy.
+
+    # Select ckpts on MCC: collapse-robust (~0 when the model predicts one class) and less
+    # noisy than balanced-accuracy on tiny abnormal counts; falls back to macro F1-score.
     best_metric = "eval_clinical_mcc" if has_clinical else ("eval_macro_f1" if has_eval else None)
 
     training_args = TrainingArguments(
@@ -730,17 +818,10 @@ def trainer_loader(
         save_steps=config.get("save_steps"),
         save_strategy=config.get("save_strategy"),
         save_only_model=config.get("save_only_model"),
-        # save_total_limit is intentionally omitted here; _CheckpointRetentionCallback
-        # manages retention (default: the most-recent k checkpoints for last-k
-        # averaging, plus the current best) and deletes the rest after each save.
+        # save_total_limit is intentionally omitted here; _CheckpointRetentionCallback manages retention
         eval_strategy="steps" if has_eval else "no",
-        # Align eval cadence with save cadence so every saved checkpoint has a
-        # corresponding eval metric.
         eval_steps=config.get("save_steps", 100) if has_eval else None,
         load_best_model_at_end=has_eval,
-        # Prefer balanced_accuracy (catches majority-class collapse) when path_labels
-        # are available; fall back to eval_accuracy otherwise.  Both are injected into
-        # the metrics dict by the custom evaluate() override.
         metric_for_best_model=best_metric,
         greater_is_better=True if has_eval else None,
         dataloader_num_workers=dataloader_num_workers,
@@ -754,6 +835,9 @@ def trainer_loader(
         model.enable_input_require_grads()
 
     callbacks = []
+    # Only needed while there is a uniform phase to step out of.
+    if getattr(sampler, "warmup_steps", 0) > 0:
+        callbacks.append(_SamplerWarmupCallback(sampler))
     if wandb_enabled(config):
         callbacks.append(_FilteredWandbCallback())
     if has_eval:
