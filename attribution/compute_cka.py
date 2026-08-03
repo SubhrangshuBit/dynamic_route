@@ -9,7 +9,7 @@ Usage — pairwise N×N heatmap (recommended):
     matched to dataset/naccqa/<disease>/NACC_DATA_val.json.  Each pair (i, j)
     is evaluated on the combined test splits of disease_i and disease_j.
 
-    python attr/compute_cka.py \\
+    python attribution/compute_cka.py \\
         --checkpoints \\
             save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300 \\
             save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300 \\
@@ -18,7 +18,7 @@ Usage — pairwise N×N heatmap (recommended):
         --n-samples -1 --epochs 1 --device cuda:0 --device2 cuda:1 --output results/cka/
 
 Usage — single pair:
-    python attr/compute_cka.py \\
+    python attribution/compute_cka.py \\
         --first  save_folder/checkpoints/ALL_LORA/FrontalAtrophy/checkpoint-300 \\
         --second save_folder/checkpoints/ALL_LORA/Hemorrhage/checkpoint-300 \\
         --dataset-json dataset/naccqa/NACC_ATTR_DATA.json \\

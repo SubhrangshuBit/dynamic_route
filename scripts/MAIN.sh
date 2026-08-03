@@ -43,7 +43,7 @@ export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json"          # Torch 
 export TOKENIZERS_PARALLELISM=false                                     # Disable tokenizer parallelism
 export PYTORCH_ALLOC_CONF=expandable_segments:True                      # Reduce memory fragmentation
 export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
-export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/
 
 NUM_GPUS=\$(echo "\$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=\$NUM_GPUS"
@@ -61,7 +61,7 @@ EOF
     echo "Submitted: $job_name (fold=${fold})"
 }
 
-# ==== Submit K-fold jobs (folds replace seeds) ==== #
+# ==== Submit K-fold jobs ==== #
 # submit <experiment_base> <dataset> <fold>
 #   experiment_base : base experiment name
 #   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | BMC | BSH | LHMC

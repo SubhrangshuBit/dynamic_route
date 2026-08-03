@@ -17,14 +17,13 @@ cd /projectnb/vkolagrp/sbit/dynamic_route
 mkdir -p logs/experiment_B
 
 # =============================================================================
-# Step 1: Merge LoRA adapters to disk  (dymerge / PEFT env)
+# Step 1: Merge LoRA adapters to disk  (train env)
 # =============================================================================
+module load miniconda
 module load cuda/12.8
 module load gcc/12.2.0
 module load python3/3.12.4
-module load openmpi
-module load uv
-source dymerge/bin/activate
+conda activate train
 
 export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data
 export HF_HOME=/projectnb/vkolagrp/$USER/huggingface
@@ -46,12 +45,7 @@ deactivate
 # =============================================================================
 # Step 2: vLLM inference on the merged checkpoint  (infer env)
 # =============================================================================
-module unload gcc/12.2.0
-module unload python3/3.12.4
-module unload openmpi
-module unload uv
-module load java/21.0.4
-module load miniconda
+conda deactivate train
 conda activate infer
 
 # Use the conda env's own libstdc++ (GCC 14, has CXXABI_1.3.15) instead of

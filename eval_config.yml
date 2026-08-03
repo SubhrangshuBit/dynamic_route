@@ -13,7 +13,7 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-  
+vllm_merge_lora: False
 lora_path: [
   'save_folder/checkpoints/${experiment_name}/${dataset_name}/checkpoint-'
 ] # Multiple: Merges linearly with weights set to 1.0

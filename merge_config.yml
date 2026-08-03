@@ -13,7 +13,7 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-
+vllm_merge_lora: True
 lora_path: [
   'save_folder/checkpoints/${experiment_name}/Hemorrhage/seed42/checkpoint-???',
   'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/seed42/checkpoint-???',
@@ -26,8 +26,7 @@ lora_merge_weights: [0.333, 0.333, 0.333]
 lora_merge_combination_type: "linear"
 
 # Optional: normalise each adapter's task vector to a shared per-layer
-# Frobenius norm before merging.  Prevents a high-magnitude adapter from
-# dominating the additive sum.
+# Frobenius norm before merging.
 lora_normalize_task_vectors: False
 
 # =============================================================================
@@ -52,44 +51,14 @@ num_slice: 32            # Max slices selected per volume (must match train_conf
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # =============================================================================
-# Training
+# Evaluation
 # =============================================================================
-train_batch_size: 1
-train_max_len: 32768
-num_training_epoch: 3
-dataloader_num_workers: 6
-
-# Optimizer
-optim: "adamw_torch"
-learning_rate: 0.00005
-lr_scheduler_type: "cosine"
-warmup_ratio: 0.05
-weight_decay: 0.01
-max_grad_norm: 1.0
-gradient_accumulation_steps: 8
-gradient_checkpointing: True
-
 # Precision (bf16 recommended)
 fp16: False
 bf16: True
 
 # Device
 device_map: "auto"
-
-# =============================================================================
-# Checkpointing & Logging
-# =============================================================================
-save_strategy: "steps"
-save_steps: 100
-save_total_limit: 3
-save_only_model: False
-logging_steps: 1
-log_save_platform: "wandb"
-wandb_project: "dynamic_route"
-wandb_run_name: "${experiment_name}"
-
-# Resume from checkpoint (uncomment to use)
-# resume_from_checkpoint: "${save_dir}/checkpoint-100/"
 
 # =============================================================================
 # Paths  (${dataset_name} is substituted automatically)

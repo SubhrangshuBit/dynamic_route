@@ -48,7 +48,7 @@ echo "Using $NUM_GPUS GPUs"
 # Pairwise CKA across all disease checkpoints.
 # Samples are drawn from the single attribution JSON (n-samples disease records per task + equal normals).
 # Produces results/cka/ALL_LORA_pairwise.png with an N×N heatmap per block type.
-python attr/compute_cka.py \
+python attribution/compute_cka.py \
     --checkpoints \
         save_folder/checkpoints/ALL_LORA_PGD_N/Hemorrhage/checkpoint-520 \
         save_folder/checkpoints/ALL_LORA_PGD_N/TemporalAtrophy/checkpoint-720 \

@@ -127,7 +127,6 @@ def build_prompts_for_batch(batch, args, video_folder):
 
     prompts, video_paths_per_sample, video_metadata_per_sample = [], [], []
     batch_video_dirs = set()
-    temporal_merge_size = args.temporal_merge_size
 
     for sample in batch:
         question_type = sample["qa"]["Question Type"]
@@ -140,7 +139,7 @@ def build_prompts_for_batch(batch, args, video_folder):
             num_slice=args.max_num_slices,
             img_size=args.img_size,
             video_folder=video_folder,
-            temporal_merge_size=temporal_merge_size,
+            temporal_merge_size=args.temporal_merge_size,
         )
 
         # Annotate each {"type": "video"} placeholder with "_path" so that
@@ -152,12 +151,7 @@ def build_prompts_for_batch(batch, args, video_folder):
                 if path:
                     item["_path"] = os.path.abspath(path)
 
-        prompts.append(
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": content_chunks},
-            ]
-        )
+        prompts.append([{"role": "system", "content": system_prompt}, {"role": "user", "content": content_chunks}])
         video_paths_per_sample.append(video_paths)
         video_metadata_per_sample.append(video_metadata)
         for p in video_paths:

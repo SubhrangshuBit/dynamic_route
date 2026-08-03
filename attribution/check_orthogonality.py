@@ -5,7 +5,7 @@
 so only r×r matrices are formed and the base model is never loaded.
 
 Usage:
-    python attr/check_orthogonality.py \\
+    python attribution/check_orthogonality.py \\
         --checkpoints \\
             save_folder/checkpoints/GRAM_K5/Hemorrhage/checkpoint-700 \\
             save_folder/checkpoints/GRAM_K5/FrontalAtrophy/checkpoint-300 \\

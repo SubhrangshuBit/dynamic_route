@@ -1,20 +1,8 @@
 #!/bin/bash
-# Usage: bash scripts/EVAL_JOBS.sh
-# Single-task (per-adapter) evaluation on the fixed test set (NACC_DATA_test.json),
-# across (experiment × dataset × slot). Each combination is an independent qsub job.
-# A "slot" is a K-fold slot:
-#   fold0 .. fold{K-1}  -> per-fold single-task models (variance across folds, goal d)
-#   fold_ensemble       -> the bagged per-task adapter (headline, goals a-c)
-#
-# Prereq: run the per-fold soup AND the cross-fold ensemble soup first, so every
-#   save_folder/checkpoints/<exp>/<ds>/<slot>/checkpoint-souped exists
-#   (scripts/aggregate/average_checkpoints.py, with and without --across_folds).
-
 set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-EVAL_SEED=42   # fixed eval RNG; the repeat axis here is the data fold, not the seed
-
+EVAL_SEED=42   # fixed eval RNG
 submit() {
     local exp="$1" ds="$2" slot="$3" ckpt="${4:-}"
     local job_name="EV_${exp}_${ds}_${slot}${ckpt:+_${ckpt}}"
@@ -40,28 +28,23 @@ submit() {
         -l  h_rt=3:00:00 \
         << EOF
 #!/bin/bash -l
-cd /projectnb/vkolagrp/sbit/dynamic_route
-
 module load cuda/12.8
 module load gcc/12.2.0
-module load python3/3.12.4
-module load openmpi
-module load uv
-source dymerge/bin/activate
+conda activate infer
 
-export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data
-export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface
-export TRANSFORMERS_CACHE=\$HF_HOME/transformers
-export HF_DATASETS_CACHE=\$HF_HOME/datasets
-export VLLM_CACHE_ROOT=/projectnb/vkolagrp/\$USER/.cache/vllm_cache
-export TRITON_CACHE_DIR=/projectnb/vkolagrp/\$USER/triton/.triton
-export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/\$USER/.cache
-export TORCH_DISTRIBUTED_DEBUG=DETAIL
-export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json"
-export TOKENIZERS_PARALLELISM=false
-export PYTORCH_ALLOC_CONF=expandable_segments:True
-export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH
-export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route
+export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data            # NLTK data
+export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface                   # Hugging Face home
+export TRANSFORMERS_CACHE=\$HF_HOME/transformers                        # Transformers cache
+export HF_DATASETS_CACHE=\$HF_HOME/datasets                             # Hugging Face datasets cache
+export VLLM_CACHE_ROOT=/projectnb/vkolagrp/\$USER/.cache/vllm_cache     # vLLM cache
+export TRITON_CACHE_DIR=/projectnb/vkolagrp/\$USER/triton/.triton       # Triton cache
+export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/\$USER/.cache        # Torch compile cache
+export TORCH_DISTRIBUTED_DEBUG=DETAIL                                   # Torch distributed debug
+export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json"          # Torch elastic error file
+export TOKENIZERS_PARALLELISM=false                                     # Disable tokenizer parallelism
+export PYTORCH_ALLOC_CONF=expandable_segments:True                      # Reduce memory fragmentation
+export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
+export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/
 
 NUM_GPUS=\$(echo "\$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
 echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=\$NUM_GPUS"

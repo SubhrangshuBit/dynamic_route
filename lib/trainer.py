@@ -43,7 +43,16 @@ def _maybe_gc_and_empty_cuda():
 # =============================================================================
 
 
-def build_video_content(example, sample_key, context, num_slice, img_size, video_folder, temporal_merge_size):
+def build_video_content(
+    example,
+    sample_key,
+    context,
+    num_slice,
+    img_size,
+    video_folder,
+    temporal_merge_size,
+    collect_metadata=True,
+):
     """
     Build content chunks (text + video placeholders) and write videos to disk.
 
@@ -56,9 +65,14 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
         img_size: Target spatial size for video frames.
         video_folder: Base directory; per-sample dir is video_folder/<example["id"]>.
         temporal_merge_size: Frame count multiple for video.
+        collect_metadata: Decode each written video with decord to build its
+            VideoMetadata.  The HF path needs it for processor(video_metadata=...);
+            vLLM reads the files itself, so evaluate_vllm.py passes False to skip
+            a full re-decode of every volume it just wrote.
 
     Returns:
-        (content_chunks, video_paths, video_metadata)
+        (content_chunks, video_paths, video_metadata)  — video_metadata is empty
+        when collect_metadata is False.
     """
     modality_keys, volumes_per_modality = select_slices(sample=example, sample_key=sample_key, num_slice=num_slice)
     if not modality_keys:
@@ -96,7 +110,8 @@ def build_video_content(example, sample_key, context, num_slice, img_size, video
             )
             if path:
                 videos.append(path)
-                video_metadata.append(load_video_with_metadata(path))
+                if collect_metadata:
+                    video_metadata.append(load_video_with_metadata(path))
                 content_chunks.append({"type": "video"})
     content_chunks.append({"type": "text", "text": f"\nQuestion: {example['qa']['Question']}\n"})
     return content_chunks, videos, video_metadata
