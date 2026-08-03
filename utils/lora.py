@@ -3,11 +3,13 @@
 
 import os
 import json
+import shutil
 import torch
 import numpy as np
 from peft import PeftModel
+from huggingface_hub import snapshot_download
 from safetensors.torch import load_file, save_file
-from transformers import AutoModelForImageTextToText, AutoProcessor
+from transformers import AutoModelForImageTextToText
 
 # ---------------------------------------------------------------------------
 # vLLM checkpoint key remapping
@@ -68,6 +70,39 @@ def _remap_checkpoint_keys(merged_dir):
         os.remove(os.path.join(merged_dir, fn))
     save_file(new_sd, os.path.join(merged_dir, "model.safetensors"))
     print(f"Remapped {n_remapped}/{len(new_sd)} checkpoint keys for vLLM compatibility")
+
+
+# transformers>=5 re-serialises the tokenizer/processor in a format the 4.x builds used
+# by vLLM cannot resolve, so the base repo's files are copied verbatim.
+_TOKENIZER_ASSETS = (
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "vocab.json",
+    "merges.txt",
+    "preprocessor_config.json",
+    "video_preprocessor_config.json",
+    "processor_config.json",
+    "chat_template.jinja",
+)
+
+
+def copy_base_tokenizer_assets(base_model_id, merged_dir):
+    """Replace the merged checkpoint's tokenizer/processor files with the base model's."""
+    src = (
+        base_model_id
+        if os.path.isdir(base_model_id)
+        else snapshot_download(base_model_id, allow_patterns=list(_TOKENIZER_ASSETS))
+    )
+    copied = []
+    for name in _TOKENIZER_ASSETS:
+        dst_path = os.path.join(merged_dir, name)
+        if os.path.isfile(dst_path):
+            os.remove(dst_path)
+        src_path = os.path.join(src, name)
+        if os.path.isfile(src_path):
+            shutil.copyfile(src_path, dst_path)
+            copied.append(name)
+    print(f"Copied tokenizer/processor files from {src}: {', '.join(copied)}")
 
 
 def _get_model_limits(model_name):
@@ -203,8 +238,7 @@ def resolve_lora_to_merged_path(lora_paths, config):
         lora_paths: Single adapter path (str) or list of adapter paths.
         config: Dict with model_id, experiment_name, and optional keys:
                 lora_merge_combination_type, lora_merge_density, lora_merge_weights,
-                lora_normalize_task_vectors (bool, default False),
-                lora_scope_lambda (dict, e.g. {"vis": 1.0, "lm": 0.7}).
+                lora_normalize_task_vectors (bool, default=False)
 
     Returns:
         Path to the merged checkpoint (str), or original input if not a LoRA adapter.
@@ -279,18 +313,7 @@ def resolve_lora_to_merged_path(lora_paths, config):
     merged_model = peft_model.merge_and_unload()
     merged_model.save_pretrained(merged_dir)
     _remap_checkpoint_keys(merged_dir)
-    processor = AutoProcessor.from_pretrained(base_model_id, trust_remote_code=True)
-    processor.save_pretrained(merged_dir)
-
-    # Remove tokenizer_class if set to a backend-specific value (e.g. "TokenizersBackend")
-    # that may not exist in inference environments (vLLM / other transformers builds).
-    tok_cfg_path = os.path.join(merged_dir, "tokenizer_config.json")
-    if os.path.isfile(tok_cfg_path):
-        with open(tok_cfg_path, encoding="utf-8") as f:
-            tok_cfg = json.load(f)
-        if tok_cfg.pop("tokenizer_class", None) is not None:
-            with open(tok_cfg_path, "w", encoding="utf-8") as f:
-                json.dump(tok_cfg, f, indent=2, ensure_ascii=False)
+    copy_base_tokenizer_assets(base_model_id, merged_dir)
 
     del base_model, peft_model, merged_model
     torch.cuda.empty_cache()

@@ -6,15 +6,6 @@ Merge LoRA adapter(s) into a single HuggingFace checkpoint.
 Run this script in the PEFT/transformers environment (no vLLM required).
 The merged model is saved to:
     save_folder/checkpoints/{experiment_name}/merged_{dataset}@{ckpt}[_...]
-
-After this script completes, run eval/evaluate_merged.py (in the vLLM
-environment) pointing at the printed merged-model path.
-
-Usage
------
-    python eval/merge_adapters.py                          # uses eval_config.yml
-    python eval/merge_adapters.py --config eval_config.yml
-    python eval/merge_adapters.py --lora_path path/to/ckpt1 path/to/ckpt2
 """
 
 import os
@@ -33,10 +24,21 @@ def main():
     parser.add_argument(
         "--lora_path", type=str, nargs="+", default=None, help="One or more LoRA adapter paths (overrides config)"
     )
+    parser.add_argument("--experiment_name", type=str, default=None, help="Experiment name (overrides config)")
+    parser.add_argument(
+        "--combination_type", type=str, default=None, help="Merge algorithm: linear/ties/dare_ties/cat/svd"
+    )
+    parser.add_argument("--weights", type=float, nargs="+", default=None, help="Per-adapter merge weights")
     parser.add_argument("--dry_run", action="store_true", help="Print the target merged path without merging")
     args = parser.parse_args()
 
     config = load_config(args.config) if os.path.isfile(args.config) else {}
+    if args.experiment_name:
+        config["experiment_name"] = args.experiment_name
+    if args.combination_type:
+        config["lora_merge_combination_type"] = args.combination_type
+    if args.weights:
+        config["lora_merge_weights"] = args.weights
 
     # Resolve lora_path list from CLI or config
     if args.lora_path:
@@ -52,6 +54,11 @@ def main():
             if isinstance(lora_cfg, (list, tuple))
             else [lora_cfg.format(dataset_name=dataset_name)]
         )
+
+    # Stale config weights (wrong adapter count) fall back to uniform 1.0
+    weights = config.get("lora_merge_weights")
+    if weights and len(weights) != len(lora_paths):
+        config["lora_merge_weights"] = None
 
     merged_dir = get_merged_path(lora_paths, config)
     print(f"Target merged path: {merged_dir}")
