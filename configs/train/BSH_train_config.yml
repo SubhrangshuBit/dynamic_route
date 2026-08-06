@@ -48,20 +48,21 @@ lora_attr_path: "dataset/attributions/attr_results.pt"
 lora_init_mode: "default"            # omit or "default" for standard PEFT init
 
 # Enforce subspace constraint
-lora_grad_projection: false           # omit or false to skip update projection
+lora_grad_projection: true            # omit or false to skip update projection
 lora_proj_mode: "penalty"             # "hard" = per-step projection | "penalty" = soft loss reg
-lora_proj_penalty_weight: 0.005       # beta; used when "penalty"
+lora_proj_penalty_weight: 0.0002      # beta; used when "penalty"
 lora_proj_penalty_normalize: true     # divide each layer term its max => per-layer fraction in [0, 1]
 lora_proj_task_partition: true        # true = give each task a disjoint slice of W0's singular basis
 lora_merge_task_set:                  # the a-prior set of tasks that will be merged
   - LHMC
   - BSH
   - BMC
-lora_proj_reserve_top_m: 8            # reserve the top-m singular directions as shared "protected" space
+lora_proj_reserve_top_m: 64           # reserve the top-m singular directions as shared "protected" space
 # NOTE — max_k sizes the kept subspace (and caps each task's band when task_partition=true).
 lora_proj_max_k: 1024                 # HIGH for column_space, LOW for null_space (see note above)
 lora_proj_space: "column_space"       # "column_space" (top-k) or "null_space" (complement of top-k)
 lora_grad_projection_steps: null      # null = always project; N = project for first N steps, then standard GD
+lora_init_mode: "default"             # default: Kaiming init
 
 # ==== Dataset ==== #
 train_dataset_path: "dataset/clinicalqa/${dataset_name}/${dataset_name}_DATA_fold${fold}_train.json"

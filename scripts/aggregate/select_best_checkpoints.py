@@ -16,12 +16,16 @@ import os
 from pathlib import Path
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-CKPT_METRIC = "eval_clinical_mcc"
+CKPT_METRIC = "eval_macro_f1"
 PROJECT_ROOT = Path("/projectnb/vkolagrp/sbit/dynamic_route")
 
 EXPERIMENTS = {
     "B1_3CV": {
-        "datasets": ["Hemorrhage", "TemporalAtrophy", "Infarcts"],
+        "datasets": ["Hemorrhage", "TemporalAtrophy", "Infarcts", "BSH", "BMC", "LHMC"],
+        "folds": [0],
+    },
+    "O1_3CV": {
+        "datasets": ["Hemorrhage", "TemporalAtrophy", "Infarcts", "BSH", "BMC", "LHMC"],
         "folds": [0],
     },
 }
