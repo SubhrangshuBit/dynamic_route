@@ -17,7 +17,8 @@ from transformers.integrations import WandbCallback
 from torch.utils.data import Dataset, Sampler
 from transformers import Trainer, TrainerCallback, TrainingArguments, EarlyStoppingCallback
 
-from lib.model import snapshot_lora_parameters, project_lora_update, lora_subspace_penalty
+from lib.lora_reg import get_lora_reg_loss, patch_lora_layers
+from lib.model import load_model
 from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 from utils.io import (
     get_assistant_marker_variants,
@@ -612,22 +613,29 @@ def trainer_loader(
             self._eval_labels: list = []
             self._eval_qtypes: list = []
             self._eval_qtype_ids: list = []
-            self._eval_path_labels: list = []
+            self._last_reg_loss: float | None = None
 
-        def _get_train_sampler(self, train_dataset=None):
-            # Return the precomputed DelayedWeightedSampler and let the base Trainer
-            # build + accelerate.prepare the dataloader, so it is correctly sharded
-            if self._sampler is not None:
-                return self._sampler
-            return super()._get_train_sampler(train_dataset)
+        def get_train_dataloader(self):
+            if self._sampler is None:
+                return super().get_train_dataloader()
+            from torch.utils.data import DataLoader
+
+            return DataLoader(
+                self.train_dataset,
+                batch_size=self.args.per_device_train_batch_size,
+                sampler=self._sampler,
+                collate_fn=self.data_collator,
+                num_workers=self.args.dataloader_num_workers,
+                pin_memory=self.args.dataloader_pin_memory,
+            )
 
         def log(self, logs, *args, **kwargs):
             """Augment eval logs with QA metrics and print a readable summary."""
             is_main = not self.args.local_rank or self.args.local_rank in (-1, 0)
 
-            if self._pending_subspace_penalty is not None and "eval_loss" not in logs:
-                logs["subspace_penalty"] = self._pending_subspace_penalty
-                self._pending_subspace_penalty = None
+            if "loss" in logs and self._last_reg_loss is not None:
+                logs["lora_reg_loss"] = self._last_reg_loss
+                self._last_reg_loss = None
 
             if "eval_loss" in logs and is_main:
                 eval_loss = logs["eval_loss"]
@@ -695,15 +703,12 @@ def trainer_loader(
             try:
                 outputs = model(**inputs)
                 loss = outputs.loss
-                # Soft subspace-alignment penalty (see lib.model.lora_subspace_penalty).
-                if self._proj_penalty_weight > 0:
-                    pen = lora_subspace_penalty(self.model, normalize=self._proj_penalty_normalize)
-                    loss = loss + self._proj_penalty_weight * pen.to(loss.dtype)
-                    # print(f"Adding subspace penalty: {self._proj_penalty_weight * pen.to(loss.dtype)}")
-                    if self.state.global_step % self.args.logging_steps == 0 and (self.args.local_rank in (-1, 0)):
-                        # Stash it for the next log() flush so it rides along with the
-                        # other train scalars instead of needing its own wandb.log call.
-                        self._pending_subspace_penalty = float(pen.detach())
+                lora_reg_lambda = config.get("lora_reg_lambda", 0.0)
+                if lora_reg_lambda > 0 and model.training:
+                    reg = get_lora_reg_loss(model)
+                    if reg is not None:
+                        # loss = loss + lora_reg_lambda * reg
+                        self._last_reg_loss = reg.detach().item()
             except torch.cuda.OutOfMemoryError:
                 torch.cuda.empty_cache()
                 seq_len = inputs["input_ids"].shape[-1]
@@ -848,38 +853,8 @@ def trainer_loader(
 
     if config.get("use_lora", False):
         model.enable_input_require_grads()
-
-    callbacks = []
-    # Only needed while there is a uniform phase to step out of.
-    if getattr(sampler, "warmup_steps", 0) > 0:
-        callbacks.append(_SamplerWarmupCallback(sampler))
-    if wandb_enabled(config):
-        callbacks.append(_FilteredWandbCallback())
-    if has_eval:
-        early_stopping_patience = config.get("early_stopping_patience", 5)
-        callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))
-        callbacks.append(
-            _CheckpointRetentionCallback(
-                k=config.get("save_total_limit", 3),
-                strategy=config.get("checkpoint_retention", "last"),
-                metric_name=best_metric,
-                greater_is_better=True,
-            )
-        )
-
-    # Projects the realised LoRA update onto the SVD subspace every step through callback
-    # while an integer ends the projected phase and frees the SVD buffers at that step.
-    proj_steps = config.get("lora_grad_projection_steps", None)
-    proj_mode = config.get("lora_proj_mode", "hard")
-    proj_penalty_weight = config.get("lora_proj_penalty_weight", 0.0) if proj_mode == "penalty" else 0.0
-    proj_penalty_normalize = config.get("lora_proj_penalty_normalize", True)
-    if (
-        config.get("lora_grad_projection", False)
-        and proj_mode == "hard"
-        and getattr(model, "_lora_proj_cleanup", None)
-    ):
-        proj_steps = config.get("lora_grad_projection_steps", None)
-        callbacks.append(_LoraProjectionPhaseCallback(proj_steps=int(proj_steps) if proj_steps is not None else None))
+        if config.get("lora_reg_lambda", 0.0) > 0:
+            patch_lora_layers(model, config.get("lora_reg_x_bar_path", "dataset/x_bar.pt"))
 
     return QATrainer(
         model=model,
