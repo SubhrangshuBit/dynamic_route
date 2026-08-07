@@ -2,25 +2,9 @@
 # coding=utf-8
 """Write a small, study-stratified subsample of each fold's validation split.
 
-The QA JSONs are exploded — one QA per record, ~9 records per MRI study — so a
-fold's ``*_DATA_fold{i}_val.json`` runs to thousands of records (LHMC 5.1 k,
-BMC 7.5 k).  Validation in ``lib/trainer.py`` is a full forward pass over that
-set at every ``save_steps``, which costs roughly an hour (LHMC) to three hours
-(BMC) per eval and makes best-checkpoint selection impractical inside a single
-job.  ~1 000 records is ample signal for model selection, so this script writes::
-
-    <root>/<Task>/<PREFIX>_DATA_fold{i}_valsub.json
-
-Selection is **study-level** (whole studies, never a subset of a study's QAs)
-and stratified on the same per-study (question-type, answer) profile that
-``lib/data/make_kfolds.py`` uses, so the answer mix of the subsample tracks the
-full fold.  The fold splits themselves are untouched, so the subsample inherits
-their patient-level disjointness from ``*_DATA_fold{i}_train.json``.
-
-Run from the project root, after ``make_kfolds.py``::
-
-    python lib/data/subsample_val.py --dataset clinicalqa --k 3 --target 1000
-    python lib/data/subsample_val.py --dataset naccqa --tasks Hemorrhage
+Usage:
+python lib/data/subsample_val.py --dataset clinicalqa --k 3 --target 1000
+python lib/data/subsample_val.py --dataset naccqa --tasks Hemorrhage
 """
 
 import argparse
@@ -74,7 +58,9 @@ def select_patients(pids: list, strat: list, n_keep: int, seed: int) -> set:
     min_count = max(2, round(len(pids) / n_keep))
     strat = _collapse_rare_strata(strat, min_count=min_count)
     try:
-        kept, _ = train_test_split(pids, train_size=n_keep, stratify=strat, random_state=seed)
+        kept, _ = train_test_split(
+            pids, train_size=n_keep, stratify=strat, random_state=seed
+        )
     except ValueError:
         kept = list(pids)
         random.Random(seed).shuffle(kept)
@@ -82,13 +68,17 @@ def select_patients(pids: list, strat: list, n_keep: int, seed: int) -> set:
     return set(kept)
 
 
-def make_task_subsamples(task: str, k: int, target: int, seed: int, root: Path, prefix: str) -> None:
+def make_task_subsamples(
+    task: str, k: int, target: int, seed: int, root: Path, prefix: str
+) -> None:
     task_dir = root / task
 
     for fold in range(k):
         val_path = split_path(task_dir, prefix, task, f"fold{fold}_val")
         if not val_path.exists():
-            raise FileNotFoundError(f"missing {val_path} — run lib/data/make_kfolds.py first")
+            raise FileNotFoundError(
+                f"missing {val_path} — run lib/data/make_kfolds.py first"
+            )
         records = load_json(val_path)
 
         by_pid: dict = {}
@@ -100,7 +90,9 @@ def make_task_subsamples(task: str, k: int, target: int, seed: int, root: Path, 
         # Records per study are near-uniform (~9), so a patient fraction lands the
         # record count close to the target; the exact size is whatever those
         # studies' QAs add up to.
-        n_keep = min(len(pids), max(1, round(target * len(pids) / len(records))))
+        n_keep = min(
+            len(pids), max(1, round(target * len(pids) / len(records)))
+        )
         kept = select_patients(pids, strat, n_keep, seed)
         sub = [r for r in records if get_pid(r) in kept]
 
@@ -118,16 +110,47 @@ def make_task_subsamples(task: str, k: int, target: int, seed: int, root: Path, 
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dataset", choices=sorted(DATASETS), default="naccqa",
-                    help="dataset family to subsample (default: naccqa)")
-    ap.add_argument("--k", type=int, default=3, help="number of folds (default: 3)")
-    ap.add_argument("--tasks", nargs="+", default=None, help="tasks/cohorts to process (default: all of --dataset)")
-    ap.add_argument("--root", default=None, help="directory holding the task subdirectories")
-    ap.add_argument("--prefix", default=None,
-                    help="split-file prefix; '{task}' expands to the task name")
-    ap.add_argument("--target", type=int, default=1000, help="approximate records to keep per fold (default: 1000)")
-    ap.add_argument("--seed", type=int, default=42, help="random_state for the study draw (default: 42)")
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument(
+        "--dataset",
+        choices=sorted(DATASETS),
+        default="naccqa",
+        help="dataset family to subsample (default: naccqa)",
+    )
+    ap.add_argument(
+        "--k", type=int, default=3, help="number of folds (default: 3)"
+    )
+    ap.add_argument(
+        "--tasks",
+        nargs="+",
+        default=None,
+        help="tasks/cohorts to process (default: all of --dataset)",
+    )
+    ap.add_argument(
+        "--root",
+        default=None,
+        help="directory holding the task subdirectories",
+    )
+    ap.add_argument(
+        "--prefix",
+        default=None,
+        help="split-file prefix; '{task}' expands to the task name",
+    )
+    ap.add_argument(
+        "--target",
+        type=int,
+        default=1000,
+        help="approximate records to keep per fold (default: 1000)",
+    )
+    ap.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="random_state for the study draw (default: 42)",
+    )
     args = ap.parse_args()
 
     spec = DATASETS[args.dataset]
@@ -136,8 +159,12 @@ def main() -> None:
     tasks = args.tasks or spec["tasks"]
 
     for task in tasks:
-        print(f"\n{'=' * 72}\n{task}: subsampling {args.k} fold val splits to ~{args.target} records\n{'=' * 72}")
-        make_task_subsamples(task, args.k, args.target, args.seed, root, prefix)
+        print(
+            f"\n{'=' * 72}\n{task}: subsampling {args.k} fold val splits to ~{args.target} records\n{'=' * 72}"
+        )
+        make_task_subsamples(
+            task, args.k, args.target, args.seed, root, prefix
+        )
 
 
 if __name__ == "__main__":

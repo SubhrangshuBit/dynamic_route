@@ -67,15 +67,60 @@ NACC_CONTEXT_MAPPINGS = {
 }
 
 NACC_VALUE_MAPPINGS = {
-    "CVDIMAG1": {"0": "No", "1": "Yes", "8": "Not applicable", "-4": "Not available"},
-    "CVDIMAG2": {"0": "No", "1": "Yes", "8": "Not applicable", "-4": "Not available"},
-    "HIPPATR": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
-    "IMAGLAC": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
-    "IMAGMACH": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
-    "IMAGMICH": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
-    "IMAGEWMH": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
-    "INFNETW": {"0": "No", "1": "Yes", "9": "Unknown, no imaging data", "-4": "Not available"},
-    "INFWMH": {"0": "No", "1": "Yes", "9": "Unknown, no imaging data", "-4": "Not available"},
+    "CVDIMAG1": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Not applicable",
+        "-4": "Not available",
+    },
+    "CVDIMAG2": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Not applicable",
+        "-4": "Not available",
+    },
+    "HIPPATR": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
+    "IMAGLAC": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
+    "IMAGMACH": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
+    "IMAGMICH": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
+    "IMAGEWMH": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
+    "INFNETW": {
+        "0": "No",
+        "1": "Yes",
+        "9": "Unknown, no imaging data",
+        "-4": "Not available",
+    },
+    "INFWMH": {
+        "0": "No",
+        "1": "Yes",
+        "9": "Unknown, no imaging data",
+        "-4": "Not available",
+    },
     "STKIMAG": {
         "0": "No",
         "1": "Yes",
@@ -83,7 +128,12 @@ NACC_VALUE_MAPPINGS = {
         "9": "Unknown, no relevant imaging data available",
         "-4": "Not available",
     },
-    "MRFTLD": {"0": "No", "1": "Yes", "8": "Unknown/not assessed", "-4": "Not available"},
+    "MRFTLD": {
+        "0": "No",
+        "1": "Yes",
+        "8": "Unknown/not assessed",
+        "-4": "Not available",
+    },
 }
 
 
@@ -174,7 +224,9 @@ def _question_templates() -> Dict[str, List[str]]:
     }
 
 
-def _create_mcq_template(question: str, finding_name: str, value: str) -> Dict[str, Any]:
+def _create_mcq_template(
+    question: str, finding_name: str, value: str
+) -> Dict[str, Any]:
     """Create a single MCQ template for a given question, finding name, and value."""
     options = {"A": "Yes", "B": "No"}
     if value == "0":
@@ -193,12 +245,16 @@ def _create_mcq_template(question: str, finding_name: str, value: str) -> Dict[s
     }
 
 
-def generate_mcq_templates(question_index: int = 0) -> Dict[str, Dict[str, Dict[str, Any]]]:
+def generate_mcq_templates(
+    question_index: int = 0,
+) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """Generate MCQ templates for values 0/1 of each imaging finding variable."""
     templates_src = _question_templates()
     variable_configs = {
         var: {
-            "question": templates_src[var][question_index % len(templates_src[var])],
+            "question": templates_src[var][
+                question_index % len(templates_src[var])
+            ],
             "finding_name": NACC_VARIABLE_DEFINITIONS[var].lower(),
         }
         for var in NACC_VARIABLE_DEFINITIONS
@@ -206,7 +262,10 @@ def generate_mcq_templates(question_index: int = 0) -> Dict[str, Dict[str, Dict[
     templates: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for var, cfg in variable_configs.items():
         templates[var] = {
-            value: _create_mcq_template(cfg["question"], cfg["finding_name"], value) for value in ["0", "1"]
+            value: _create_mcq_template(
+                cfg["question"], cfg["finding_name"], value
+            )
+            for value in ["0", "1"]
         }
     return templates
 
@@ -232,7 +291,9 @@ def generate_mcq_pairs_for_row(
             continue
 
         mcq_data = mcq_templates[col][value]
-        options_text = "\n".join(f"({opt}) {text}" for opt, text in mcq_data["options"].items())
+        options_text = "\n".join(
+            f"({opt}) {text}" for opt, text in mcq_data["options"].items()
+        )
 
         qa_pairs.append(
             {
@@ -247,9 +308,13 @@ def generate_mcq_pairs_for_row(
                 "naccid": row.get("NACCID", ""),
                 "context": {
                     "age": row.get("NACCAGE", ""),
-                    "sex": NACC_CONTEXT_MAPPINGS["SEX"][str(row.get("SEX", ""))],
+                    "sex": NACC_CONTEXT_MAPPINGS["SEX"][
+                        str(row.get("SEX", ""))
+                    ],
                     "education": row.get("EDUC", ""),
-                    "race": NACC_CONTEXT_MAPPINGS["RACE"][str(row.get("RACE", ""))],
+                    "race": NACC_CONTEXT_MAPPINGS["RACE"][
+                        str(row.get("RACE", ""))
+                    ],
                 },
                 "image": row.get("filenames", ""),
             }
@@ -342,7 +407,9 @@ def _s(x, dash="N/A"):
 
 def infer_modality_from_path(p: str) -> str:
     modality = p.split("/")[-3]
-    return modality if modality in CANONICAL_MODALITIES else "UNKNOWN_DIAGNOSTIC"
+    return (
+        modality if modality in CANONICAL_MODALITIES else "UNKNOWN_DIAGNOSTIC"
+    )
 
 
 def parse_image_modalities(cell, filepath: str) -> tuple:
@@ -368,9 +435,14 @@ def parse_image_modalities(cell, filepath: str) -> tuple:
     if isinstance(obj, dict):
         for k, v in obj.items():
             if isinstance(v, (list, tuple, set)) or (
-                isinstance(v, dict) and any(key in v for key in ("paths", "files"))
+                isinstance(v, dict)
+                and any(key in v for key in ("paths", "files"))
             ):
-                seq = (v.get("paths") or v.get("files") or []) if isinstance(v, dict) else v
+                seq = (
+                    (v.get("paths") or v.get("files") or [])
+                    if isinstance(v, dict)
+                    else v
+                )
                 for p in seq:
                     p = str(p).strip()
                     if not p:
@@ -388,8 +460,18 @@ def parse_image_modalities(cell, filepath: str) -> tuple:
     if isinstance(obj, list):
         for item in obj:
             if isinstance(item, dict):
-                p = item.get("path") or item.get("p") or item.get("file") or item.get("f")
-                m = item.get("modality") or item.get("m") or item.get("type") or item.get("t")
+                p = (
+                    item.get("path")
+                    or item.get("p")
+                    or item.get("file")
+                    or item.get("f")
+                )
+                m = (
+                    item.get("modality")
+                    or item.get("m")
+                    or item.get("type")
+                    or item.get("t")
+                )
                 if p:
                     p = str(p).strip()
                     paths.append(p)
@@ -414,7 +496,10 @@ def build_clinical_context_nacc(row: pd.Series) -> str:
     race = _s(ctx.get("race", "").lower())
     sex = _s(ctx.get("sex", "").lower())
     educ = _s(ctx.get("education"))
-    return "Clinical context:" f"{age} years old {race} {sex} with {educ} years of education."
+    return (
+        "Clinical context:"
+        f"{age} years old {race} {sex} with {educ} years of education."
+    )
 
 
 def build_gpt_ground_truth(row: pd.Series, cols: List[str] = None) -> str:
@@ -423,10 +508,14 @@ def build_gpt_ground_truth(row: pd.Series, cols: List[str] = None) -> str:
     return ""
 
 
-def df_to_conversation_nacc(df: pd.DataFrame, out_path: str, gpt_cols: List[str] = None) -> str:
+def df_to_conversation_nacc(
+    df: pd.DataFrame, out_path: str, gpt_cols: List[str] = None
+) -> str:
     """Convert NACC MCQ DataFrame to pipeline-format conversation JSON."""
     records = []
-    for _, row in tqdm(df.iterrows(), total=len(df), desc="Processing NACC rows"):
+    for _, row in tqdm(
+        df.iterrows(), total=len(df), desc="Processing NACC rows"
+    ):
         image_files = []
         imaging_evidence = ast.literal_eval(row["image"])
         for key, value in imaging_evidence.items():
@@ -438,14 +527,19 @@ def df_to_conversation_nacc(df: pd.DataFrame, out_path: str, gpt_cols: List[str]
         images, modality_map = parse_image_modalities(image_files, filepath="")
 
         human = {"from": "human", "value": build_clinical_context_nacc(row)}
-        gpt = {"from": "gpt", "value": build_gpt_ground_truth(row, cols=gpt_cols)}
+        gpt = {
+            "from": "gpt",
+            "value": build_gpt_ground_truth(row, cols=gpt_cols),
+        }
 
         qas = {
             "Source Variable": row.get("variable", ""),
             "Variable Definition": row.get("variable_definition", ""),
             "Question Type ID": row.get("question_type_id", 0),
             "Question Type": row.get("question_type", ""),
-            "Question": row.get("question", "") + "\n" + row.get("options", ""),
+            "Question": row.get("question", "")
+            + "\n"
+            + row.get("options", ""),
             "Answer": row.get("correct_answer", ""),
             "Answer Text": row.get("explanation", ""),
         }
@@ -479,11 +573,18 @@ def main_mcq(args) -> None:
     df = pd.read_csv(
         nacc_config["dataset_path"],
         low_memory=False,
-        usecols=["NACCID", "findings", "filenames"] + demographics_cols + imagev_cols,
+        usecols=["NACCID", "findings", "filenames"]
+        + demographics_cols
+        + imagev_cols,
     )
     print(f"Loaded {len(df)} rows from NACC dataset")
 
-    qa_df = generate_qa_dataset(df, imagev_cols, max_pairs_per_variable=1, question_index=args.question_index)
+    qa_df = generate_qa_dataset(
+        df,
+        imagev_cols,
+        max_pairs_per_variable=1,
+        question_index=args.question_index,
+    )
     print(f"Generated {len(qa_df)} MCQ pairs")
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
@@ -509,15 +610,22 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     # mcq subcommand
-    m = sub.add_parser("mcq", help="Generate MCQ pairs from NACC imaging variables.")
+    m = sub.add_parser(
+        "mcq", help="Generate MCQ pairs from NACC imaging variables."
+    )
     m.add_argument("--config", default="configs/datasets/nacc.yaml")
     m.add_argument("--output", default="dataset/naccqa/nacc_mcq_pairs_0.csv")
     m.add_argument("--question_index", type=int, default=0)
 
     # convo subcommand
-    c = sub.add_parser("convo", help="Convert NACC MCQ CSV to conversation JSON.")
+    c = sub.add_parser(
+        "convo", help="Convert NACC MCQ CSV to conversation JSON."
+    )
     c.add_argument("--input", default="dataset/naccqa/nacc_mcq_pairs_0.csv")
-    c.add_argument("--output", default="dataset/naccqa/NACC_conversationsQAs_exploded.json")
+    c.add_argument(
+        "--output",
+        default="dataset/naccqa/NACC_conversationsQAs_exploded.json",
+    )
 
     args = parser.parse_args()
     if args.cmd == "mcq":
