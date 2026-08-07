@@ -19,11 +19,9 @@ import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset
 
-# =============================================================================
+
 # Text helpers (clinical report normalization)
 # =============================================================================
-
-
 def is_mostly_uppercase(text: str, threshold: float = 0.6) -> bool:
     """
     Return True if the proportion of uppercase letters among all alphabetic
@@ -73,11 +71,8 @@ def smart_case_report(text: str) -> str:
     return text
 
 
-# =============================================================================
 # NIfTI loading
 # =============================================================================
-
-
 def _get_unscaled_array(img: nib.spatialimages.SpatialImage) -> np.ndarray:
     """
     Return the unscaled ndarray behind img.dataobj without triggering
@@ -138,9 +133,13 @@ def load_nii_image_safe(
         return x
 
     # Detect structured RGB (e.g., DT_RGB24 → dtype with fields 'R','G','B')
-    is_struct_rgb = (dtype.fields is not None) and {"R", "G", "B"}.issubset(dtype.fields.keys())
+    is_struct_rgb = (dtype.fields is not None) and {"R", "G", "B"}.issubset(
+        dtype.fields.keys()
+    )
     # Detect trailing-channel RGB (e.g., shape (..., 3) with uint8)
-    is_trailing_rgb = (len(shape) >= 1) and (shape[-1] == 3) and (dtype == np.uint8)
+    is_trailing_rgb = (
+        (len(shape) >= 1) and (shape[-1] == 3) and (dtype == np.uint8)
+    )
 
     if is_struct_rgb or is_trailing_rgb:
         raw = _get_unscaled_array(img)
@@ -166,23 +165,26 @@ def load_nii_image_safe(
             if scale_rgb_to_0_1:
                 gray /= 255.0
             return finish(gray.astype(out_dtype, copy=False))
-        raise ValueError(f"rgb_mode must be 'grayscale' or 'rgb', got {rgb_mode!r}")
+        raise ValueError(
+            f"rgb_mode must be 'grayscale' or 'rgb', got {rgb_mode!r}"
+        )
 
     vol = img.get_fdata(dtype=out_dtype)
     return finish(vol)
 
 
+# Slice normalisation helpers
 # =============================================================================
-# Slice helpers
-# =============================================================================
-
-
 def is_black_slice(arr: np.ndarray, threshold: int = 1) -> bool:
-    """Return True if the 2D slice has max value <= threshold (skip for aggregation)."""
+    """
+    Return True if the 2D slice has max value <= threshold.
+    """
     return arr.max() <= threshold
 
 
-def pad_slice_to_square(slice2d: np.ndarray, pad_value: float = 0) -> np.ndarray:
+def pad_slice_to_square(
+    slice2d: np.ndarray, pad_value: float = 0
+) -> np.ndarray:
     """
     Pad the smaller dimension symmetrically so the result is square.
 
@@ -213,11 +215,8 @@ def pad_slice_to_square(slice2d: np.ndarray, pad_value: float = 0) -> np.ndarray
     )
 
 
-# =============================================================================
 # Image aggregation (NIfTI → list of PIL)
 # =============================================================================
-
-
 def aggregate_images(
     file_list: List[str],
 ) -> List[Image.Image]:
@@ -250,7 +249,9 @@ def aggregate_images(
             smallest_dim_index = np.argmin(img.shape)
 
             # Build new axes: move smallest to the end
-            new_axes_order = [i for i in range(img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
+            new_axes_order = [
+                i for i in range(img.ndim) if i != smallest_dim_index
+            ] + [smallest_dim_index]
 
             # Transpose the array as per new axes order
             img = np.transpose(img, axes=new_axes_order)
@@ -270,10 +271,11 @@ def aggregate_images(
                     black_slice_numbers[path.split("/")[-1]].append(k)
                     continue
                 images.append(Image.fromarray(slice_))
-
+        # NOTE: Skipping 4D volumes
         elif img.ndim == 4:
-            # Skipping At ucsf we mostly see these sequences in pre-op tumor protocols
-            # (specific white matter tracts are extracted techs and used by neurosurgery for surgical planning)
+            # Skipping At ucsf we mostly see these sequences in pre-op tumor
+            # (specific white matter tracts are extracted techs
+            # and used by neurosurgery for surgical planning)
             # and in tbi protocols (but sequences are only for research use)
             continue
             # H, W, D, C = img.shape
@@ -315,23 +317,20 @@ def aggregate_images(
     return images, black_slice_numbers
 
 
-# =============================================================================
 # Dataset
 # =============================================================================
-
-
 class RadiologyDataset(Dataset):
     """
-    PyTorch Dataset for radiology QA from NACC-style JSON.
+    PyTorch Dataset for radiology QA from conversations JSON.
 
     Expects JSON (or list of JSON paths) with records containing:
-    - ID, conversations (with "value" for context), QAs (list of {Question, Answer, ...}),
+    - ID, conversations (with "value" for context), QAs (list of {Q, A, ...}),
     - 3Dimage (list of paths), modality_map (path -> modality name).
 
     Filters to records that have at least one 3D image and at least one modality
     in ALL_MODALITIES. Each __getitem__ loads NIfTIs for all allowed modalities,
     builds full_modality_images (modality name -> list of lists of PIL Images)
-    and grounded_modality_images (subset used by the QA), plus context and qa.
+    plus context and qa.
     """
 
     def __init__(
@@ -354,7 +353,6 @@ class RadiologyDataset(Dataset):
             "FLAIR",
             "T2_STAR",
             "SWI",
-            # "DWI", "DTI", "Diffusion", "ADC",
             "BSSFP",
             "DCE_PITUITARY",
             "FIELDMAP",
@@ -363,6 +361,7 @@ class RadiologyDataset(Dataset):
             "PD",
             "REFORMAT",
             "UNKNOWN_DIAGNOSTIC",
+            # "DWI", "DTI", "Diffusion", "ADC", --> 4D co==volumes
         ]
 
         paths = [file_path] if isinstance(file_path, str) else list(file_path)
@@ -372,10 +371,6 @@ class RadiologyDataset(Dataset):
                 self.all_data.extend(json.load(f))
 
         self.data = []
-        answer_counter = Counter()
-        self.sample_labels: List[Union[str, None]] = []
-        self.path_labels: List[Union[str, None]] = []
-        self._has_normal_field = False
         skipped = set()
         for idx, record in enumerate(self.all_data):
             record_id = record["ID"]
@@ -383,45 +378,41 @@ class RadiologyDataset(Dataset):
                 skipped.add(record_id)
                 continue
             modality_map = record.get("modality_map", {})
-            if not set(modality_map.values()).intersection(self.ALL_MODALITIES):
+            if not set(modality_map.values()).intersection(
+                self.ALL_MODALITIES
+            ):
                 skipped.add(record_id)
                 continue
             record["_orig_json_idx_"] = idx
             self.data.append(record)
 
-            # Collect labels without triggering expensive NIfTI loading.
-            if "NORMAL" in record:
-                self._has_normal_field = True
-            self.path_labels.append("Normal" if record.get("NORMAL") == "Normal" else "Abnormal")
-
-        # Datasets with no NORMAL/Abnormal annotation (e.g. clinical-cohort QA) carry
-        # no absolute clinical label.  Drop path_labels entirely so the trainer selects
-        # on eval_accuracy (not clinical MCC, which is degenerate on a single class) and
-        # skips the Normal/Abnormal weighted sampler.
-        if not self._has_normal_field:
-            self.path_labels = None
-
-        print(f"Skipped {len(skipped)} records out of {len(self.all_data)} total.")
+        print(
+            f"Skipped {len(skipped)} records out of {len(self.all_data)} total."
+        )
         if skipped:
             with open("skipped_records.json", "w") as f:
                 json.dump(list(skipped), f, ensure_ascii=False, indent=2)
             print(f"Skipped records have been written to skipped_records.json")
 
-        # Global answer distribution aggregated over all QAs for kept records.
-        self.global_answer_counts = dict(answer_counter)
-
     def __len__(self) -> int:
         return len(self.data)
 
     def _build_modality_map(self, modality_map: dict) -> dict:
-        """Convert file -> modality mapping to modality -> list of files."""
+        """
+        Convert file -> modality mapping to modality -> list of files.
+        """
         out = {}
         for file_name, modality in modality_map.items():
             out.setdefault(modality, []).append(file_name)
         return out
 
-    def _load_images_for_modality(self, file_list: List[str]) -> List[List[Image.Image]]:
-        """Load NIfTIs for a modality and return list of volume (list of PIL) per file."""
+    def _load_images_for_modality(
+        self, file_list: List[str]
+    ) -> List[List[Image.Image]]:
+        """
+        Load NIfTIs for a modality.
+        Returns list of volume (list of PILs) per file.
+        """
         imgs = []
         for path in file_list:
             vol_images, _ = aggregate_images([path])
@@ -431,17 +422,18 @@ class RadiologyDataset(Dataset):
 
     def __getitem__(self, idx: int) -> dict:
         """
-        Return one sample: id, context, full_modality_images, grounded_modality_images,
-        clinical_context, qa (with Question, Answer, etc.).
+        Return one sample: id, context, full_modality_images,
+        clinical_context, qa.
         """
         row = self.data[idx]
-        # Clinical-cohort records have no NACCID; fall back to the study-level ID.
+        # Clinical-cohort records have no NACCID; fall back to the ID.
         patient_id = row.get("NACCID", row["ID"])
         patient_identifier = row["ID"]
-        # ---------- Build modality → files ----------
+
+        # Build modality → files
         modality_map = self._build_modality_map(row.get("modality_map", {}))
 
-        # ---------- Q&A ----------
+        # Q&A
         qa_pair = row["QAs"][0]
 
         # Clean clinical context
@@ -450,9 +442,7 @@ class RadiologyDataset(Dataset):
             clinical_context = smart_case_report(clinical_context)
         clinical_context = clinical_context.strip()
 
-        # ======================================================
-        # FULL MODALITY IMAGES (load once)
-        # ======================================================
+        # MRI sequences
         full_modality_images = {}
         for modality in self.ALL_MODALITIES:
             if modality in modality_map:
