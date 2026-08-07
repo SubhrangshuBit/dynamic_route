@@ -17,6 +17,7 @@ Run:
     python lib/data/split.py vqa  --input dataset/vqa_pairs.json --output_dir dataset/splits
 """
 
+import re
 import json
 import random
 import argparse
@@ -274,6 +275,75 @@ def validate_and_print(splits: Dict[str, List[dict]], name: str) -> None:
 
 
 # =============================================================================
+# Clinical subcommand — clinical-cohort QA splitting (no Normal/Abnormal label)
+# =============================================================================
+
+# The six closed-form question types the current codebase actually evaluates
+# (utils/metrics.py families + qa_types.py STRUCTURED_TYPE_IDS), with the allowed
+# label vocabulary per type.  Open-ended / classification types are dropped.
+CLINICAL_STRUCTURED_ALLOWED: Dict[int, Dict[str, str]] = {
+    2:  {"YES": "Yes", "NO": "No"},              # Yes/No QA
+    7:  {"YES": "Yes", "NO": "No"},              # Opposite Statement (Contradiction)
+    5:  {"TRUE": "True", "FALSE": "False"},      # True/False
+    3:  {"A": "A", "B": "B", "C": "C", "D": "D"},  # Multiple Choice QA
+    11: {"A": "A", "B": "B"},                    # Minimal Pair Discrimination
+    12: {"A": "A", "B": "B"},                    # Choice Verification
+}
+CLINICAL_LETTER_TYPES = {3, 11, 12}
+
+
+def canonicalize_structured_answer(answer, type_id: int):
+    """Return the canonical label for a structured-type answer, or None if invalid.
+
+    Accepts only answers already in the type's allowed vocabulary (case- and
+    punctuation-insensitive, with optional "(B)"/"B." wrapping for letter types).
+    Verbose / off-vocabulary answers (e.g. "Cannot be determined", full sentences)
+    return None so the caller can drop them.
+    """
+    allowed = CLINICAL_STRUCTURED_ALLOWED.get(int(type_id))
+    if not allowed:
+        return None
+    key = str(answer or "").strip().rstrip(".").strip()
+    if type_id in CLINICAL_LETTER_TYPES:
+        m = re.match(r"^\(?([A-Da-d])\)?$", key)
+        return allowed.get(m.group(1).upper()) if m else None
+    return allowed.get(key.upper())
+
+
+def filter_clinical_records(records: List[dict]) -> Tuple[List[dict], int, int]:
+    """Keep only QAs of the six structured types whose answer is in-vocabulary.
+
+    Records are exploded (one QA each); a record is dropped when its QA is off-type
+    or its answer is invalid.  Returns (kept_records, n_dropped_type, n_dropped_answer).
+    """
+    kept: List[dict] = []
+    dropped_type = dropped_answer = 0
+    for rec in records:
+        new_qas = []
+        for qa in rec.get("QAs") or []:
+            try:
+                tid = int(qa.get("Question Type ID"))
+            except (TypeError, ValueError):
+                dropped_type += 1
+                continue
+            if tid not in CLINICAL_STRUCTURED_ALLOWED:
+                dropped_type += 1
+                continue
+            canon = canonicalize_structured_answer(qa.get("Answer"), tid)
+            if canon is None:
+                dropped_answer += 1
+                continue
+            qa = dict(qa)
+            qa["Answer"] = canon
+            new_qas.append(qa)
+        if new_qas:
+            rec = dict(rec)
+            rec["QAs"] = new_qas
+            kept.append(rec)
+    return kept, dropped_type, dropped_answer
+
+
+# =============================================================================
 # VQA subcommand — condition-based splitting
 # =============================================================================
 
@@ -433,6 +503,45 @@ def main_nacc(args) -> None:
         print()
 
 
+def main_clinical(args) -> None:
+    output_dir = Path(args.output_dir)
+    if args.input is not None:
+        files = [Path(args.input)]
+    else:
+        files = sorted(Path(args.input_dir).glob("*.json"))
+    if not files:
+        raise FileNotFoundError(f"No clinical cohort JSON found (input={args.input}, input_dir={args.input_dir})")
+
+    for path in files:
+        cohort = args.cohort or path.name.split("_")[0]
+        records = load_json(Path(path))
+        print(f"=== {cohort}: {len(records)} raw records from {path.name} ===")
+
+        kept, d_type, d_ans = filter_clinical_records(records)
+        print(
+            f"  Kept {len(kept)} records after filtering to the 6 structured types "
+            f"(dropped {d_type} off-type QAs, {d_ans} invalid-answer QAs)"
+        )
+        if not kept:
+            print("  Nothing kept — skipping.\n")
+            continue
+
+        # Patient-level (by ID) stratified split — leakage-safe since a cohort ID
+        # spans all of that study's exploded QAs.
+        train_ids, val_ids, test_ids = patient_split_stratified(
+            kept, test_frac=args.test_frac, val_frac=args.val_frac, seed=args.seed,
+        )
+        splits = partition(kept, train_ids, val_ids, test_ids)
+        validate_and_print(splits, cohort)
+
+        subset_dir = output_dir / cohort
+        for split_name, recs in splits.items():
+            out = subset_dir / f"NACC_DATA_{split_name}.json"
+            write_json(out, recs)
+            print(f"  Wrote {len(recs):>6} records → {out}")
+        print()
+
+
 def main_vqa(args) -> None:
     all_records = load_json(Path(args.input))
     output_dir  = Path(args.output_dir)
@@ -481,6 +590,23 @@ if __name__ == "__main__":
     n.add_argument("--val_frac",      type=float, default=0.1)
     n.add_argument("--seed",          type=int,   default=42)
 
+    # clinical subcommand
+    c = sub.add_parser(
+        "clinical",
+        help="Split clinical-cohort QA JSON (6 structured types, no Normal/Abnormal label) "
+             "into per-cohort train/val/test files.",
+    )
+    c.add_argument("--input_dir",  default="dataset/clinicalqa",
+                   help="Directory of raw cohort JSON files (top-level *.json). Used when --input is omitted.")
+    c.add_argument("--input",      default=None,
+                   help="Single cohort JSON file (overrides --input_dir).")
+    c.add_argument("--cohort",     default=None,
+                   help="Cohort name / output subdir (default: filename prefix before first '_').")
+    c.add_argument("--output_dir", default="dataset/clinicalqa")
+    c.add_argument("--test_frac",  type=float, default=0.2)
+    c.add_argument("--val_frac",   type=float, default=0.1)
+    c.add_argument("--seed",       type=int,   default=42)
+
     # vqa subcommand
     v = sub.add_parser("vqa", help="Build per-condition train/val splits from vqa_pairs.json.")
     v.add_argument("--input",         default="dataset/vqa_pairs.json")
@@ -492,5 +618,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cmd == "nacc":
         main_nacc(args)
+    elif args.cmd == "clinical":
+        main_clinical(args)
     else:
         main_vqa(args)

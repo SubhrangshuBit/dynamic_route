@@ -991,7 +991,7 @@ if __name__ == "__main__":
     suffix      = "_expanded.json" if args.cmd == "expand" else "_reviewed.json"
     output_file = args.output or f"{input_stem}{suffix}"
 
-    log_path = os.path.join(out_dir, time_now.strftime("%H-%M-%S.log.txt"))
+    log_path = os.path.join(out_dir, time_now.strftime("%H-%M-%S.log"))
     logging.basicConfig(
         filename=log_path,
         level=logging.INFO,

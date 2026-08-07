@@ -5,19 +5,19 @@
 #$ -m bea
 #$ -l gpus=2
 #$ -l gpu_memory=48G
-#$ -N eval_experiment_A
+#$ -N eval_experiment_B_vllm
 #$ -l h_rt=12:00:00
-#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
-#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
+#$ -o logs/experiment_B/$JOB_NAME.$JOB_ID.out
+#$ -e logs/experiment_B/$JOB_NAME.$JOB_ID.err
 
 # Access the current working directory
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
 # Job script logs
-mkdir -p logs/experiment_A
+mkdir -p logs/experiment_B
 
 # =============================================================================
-# Step 1: Merge LoRA adapters (PEFT/transformers env — no vLLM)
+# Step 1: Merge LoRA adapters to disk  (dymerge / PEFT env)
 # =============================================================================
 module load cuda/12.8
 module load gcc/12.2.0
@@ -35,15 +35,16 @@ export PYTORCH_ALLOC_CONF=expandable_segments:True
 export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route
 
-echo "=== Step 1: Merging LoRA adapters ==="
-MERGED_PATH=$(python3 eval/merge_adapters.py --dry_run 2>/dev/null | grep "^Target merged path:" | awk '{print $NF}')
+echo "=== Step 1: Merging LoRA adapters to disk ==="
+MERGED_PATH=$(python3 eval/merge_adapters.py --dry_run 2>/dev/null \
+    | grep "^Target merged path:" | awk '{print $NF}')
 python3 eval/merge_adapters.py
 echo "Merged model path: $MERGED_PATH"
 
 deactivate
 
 # =============================================================================
-# Step 2: vLLM inference on the merged model (vLLM/infer env)
+# Step 2: vLLM inference on the merged checkpoint  (infer env)
 # =============================================================================
 module unload gcc/12.2.0
 module unload python3/3.12.4
@@ -64,12 +65,12 @@ export TORCH_DISTRIBUTED_DEBUG=DETAIL
 export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json"
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route
 
-# Print GPU information
 GPU_UUID=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=uuid --format=csv,noheader | head -n 1)
 echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
 
 echo "=== Step 2: vLLM inference on merged model ==="
-python3 eval/evaluate_merged.py \
-    --merged_model_path "$MERGED_PATH" \
-    --ablation_samples 0
+# The merged model is fully merged (no LoRA); pass it directly as --model_name.
+# --use_lora is intentionally omitted (defaults to False).
+python3 eval/evaluate_vllm.py \
+    --model_name "$MERGED_PATH"

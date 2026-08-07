@@ -41,15 +41,14 @@ from openai import AsyncOpenAI, DefaultAioHttpClient
 
 from lib.prompts import SYSTEM_PROMPT_VQA_GENERATOR, SYSTEM_PROMPT_VQA_REVIEWER
 
-
 # =============================================================================
 # Tier definitions
 # =============================================================================
 
 TIERS = {
     1: {
-        "name":        "Binary Detection",
-        "weight":      0.40,
+        "name": "Binary Detection",
+        "weight": 0.40,
         "description": (
             "Generate a closed-ended binary presence/absence question about the specific finding. "
             "The question must be answerable with Yes or No. "
@@ -57,8 +56,8 @@ TIERS = {
         "answer_format": "Yes or No (one word only).",
     },
     2: {
-        "name":        "Localization",
-        "weight":      0.25,
+        "name": "Localization",
+        "weight": 0.25,
         "description": (
             "Generate a question asking WHERE in the brain the finding is located. "
             "The answer must name the specific anatomical region(s) from the report."
@@ -66,8 +65,8 @@ TIERS = {
         "answer_format": "Anatomical region(s), concise (≤15 words).",
     },
     3: {
-        "name":        "Characterization",
-        "weight":      0.20,
+        "name": "Characterization",
+        "weight": 0.20,
         "description": (
             "Generate a question asking about the morphological or qualitative features of the finding "
             "(e.g. distribution pattern, severity, symmetry, signal characteristics). "
@@ -76,8 +75,8 @@ TIERS = {
         "answer_format": "Descriptive phrase directly from the report findings (≤30 words).",
     },
     4: {
-        "name":        "Clinical Reasoning",
-        "weight":      0.15,
+        "name": "Clinical Reasoning",
+        "weight": 0.15,
         "description": (
             "Generate a question requiring integration of multiple findings or clinical context, "
             "such as differential diagnosis, acuity (acute vs chronic), or overall interpretation. "
@@ -87,11 +86,11 @@ TIERS = {
     },
 }
 
-# Condition descriptions aligned with configs/gh.yaml label vocabulary
+# Condition descriptions aligned with configs/datasets/gh.yaml label vocabulary
 CONDITION_DESCRIPTIONS = {
     "HEM": "hemorrhage or microhemorrhage (blood products, hemosiderin deposition, susceptibility artifact)",
     "TUM": "tumor, mass lesion, or abnormal enhancement (meningioma, metastasis, dural thickening, mass effect)",
-    "MS":  "demyelinating lesion(s) consistent with multiple sclerosis",
+    "MS": "demyelinating lesion(s) consistent with multiple sclerosis",
     "SVD": "small vessel disease, white matter hyperintensities, lacunar infarcts, or microvascular ischemic changes",
     "ATR": "cerebral, cortical, or hippocampal atrophy / volume loss (including gliosis)",
 }
@@ -103,6 +102,7 @@ _QTYPE_FOR_TIER = {1: 2, 2: 6, 3: 1, 4: 1}
 # =============================================================================
 # LLM client
 # =============================================================================
+
 
 def create_client() -> AsyncOpenAI:
     return AsyncOpenAI(
@@ -129,19 +129,18 @@ async def call_llm(messages: list, client: AsyncOpenAI) -> str:
 # Prompt builders
 # =============================================================================
 
+
 def _build_findings_summary(record: dict) -> str:
     lines = []
     for f in record.get("findings", []):
-        region  = f.get("anatomical_region", "unspecified").replace("_", " ")
-        ftype   = f.get("finding_type", "").replace("_", " ")
-        lat     = f.get("laterality", "not_specified")
-        sev     = f.get("severity", "not_specified")
-        conf    = f.get("confidence", "definite")
+        region = f.get("anatomical_region", "unspecified").replace("_", " ")
+        ftype = f.get("finding_type", "").replace("_", " ")
+        lat = f.get("laterality", "not_specified")
+        sev = f.get("severity", "not_specified")
+        conf = f.get("confidence", "definite")
         primary = "PRIMARY" if f.get("is_primary") else "incidental"
-        desc    = f.get("description", "")
-        lines.append(
-            f"  [{primary}] {ftype} in {region} ({lat}, {sev}, confidence={conf}) — \"{desc}\""
-        )
+        desc = f.get("description", "")
+        lines.append(f'  [{primary}] {ftype} in {region} ({lat}, {sev}, confidence={conf}) — "{desc}"')
     if not lines:
         lines.append("  No structured findings extracted.")
     impression = record.get("impression", {})
@@ -153,11 +152,11 @@ def _build_findings_summary(record: dict) -> str:
 
 
 def _positive_user_prompt(record: dict, condition: str, tier_id: int) -> str:
-    tier      = TIERS[tier_id]
-    summary   = _build_findings_summary(record)
+    tier = TIERS[tier_id]
+    summary = _build_findings_summary(record)
     cond_desc = CONDITION_DESCRIPTIONS[condition]
-    raw_f     = record.get("raw_findings", "")
-    raw_i     = record.get("raw_impression", "")
+    raw_f = record.get("raw_findings", "")
+    raw_i = record.get("raw_impression", "")
     return (
         f"Study Instance ID: {record['study_instance_uid']}\n"
         f"Condition focus: {condition} — {cond_desc}\n\n"
@@ -175,7 +174,7 @@ def _positive_user_prompt(record: dict, condition: str, tier_id: int) -> str:
 
 def _negative_tier1_user_prompt(record: dict, absent_condition: str) -> str:
     cond_desc = CONDITION_DESCRIPTIONS[absent_condition]
-    summary   = _build_findings_summary(record)
+    summary = _build_findings_summary(record)
     return (
         f"Study ID: {record['study_instance_uid']}\n"
         f"Condition focus: {absent_condition} — {cond_desc}\n\n"
@@ -192,8 +191,7 @@ def _negative_tier1_user_prompt(record: dict, absent_condition: str) -> str:
     )
 
 
-def _reviewer_prompt(original_prompt: str, question: str, answer: str,
-                     raw_findings: str, raw_impression: str) -> str:
+def _reviewer_prompt(original_prompt: str, question: str, answer: str, raw_findings: str, raw_impression: str) -> str:
     return (
         f"Review the following VQA pair for clinical accuracy and report grounding.\n\n"
         f"Original task: {original_prompt[:300]}...\n\n"
@@ -209,13 +207,14 @@ def _reviewer_prompt(original_prompt: str, question: str, answer: str,
 
 def _extract_qa(text: str):
     q = re.findall(r"<QUESTION>\s*(.*?)\s*</QUESTION>", text, re.DOTALL)
-    a = re.findall(r"<ANSWER>\s*(.*?)\s*</ANSWER>",    text, re.DOTALL)
+    a = re.findall(r"<ANSWER>\s*(.*?)\s*</ANSWER>", text, re.DOTALL)
     return (q[-1].strip() if q else ""), (a[-1].strip() if a else "")
 
 
 # =============================================================================
 # Core generation with reviewer loop
 # =============================================================================
+
 
 async def generate_qa(
     user_prompt: str,
@@ -231,16 +230,19 @@ async def generate_qa(
         question, answer, feedback = "", "", None
 
         for attempt in range(1, max_attempts + 1):
-            gen_content = user_prompt if feedback is None else (
-                f"{user_prompt}\n\n"
-                f"Previous attempt (rejected):\n"
-                f"<QUESTION>{question}</QUESTION>\n<ANSWER>{answer}</ANSWER>\n"
-                f"Reviewer feedback: {feedback}\n\nPlease revise."
+            gen_content = (
+                user_prompt
+                if feedback is None
+                else (
+                    f"{user_prompt}\n\n"
+                    f"Previous attempt (rejected):\n"
+                    f"<QUESTION>{question}</QUESTION>\n<ANSWER>{answer}</ANSWER>\n"
+                    f"Reviewer feedback: {feedback}\n\nPlease revise."
+                )
             )
 
             gen_text = await call_llm(
-                [{"role": "system", "content": SYSTEM_PROMPT_VQA_GENERATOR},
-                 {"role": "user",   "content": gen_content}],
+                [{"role": "system", "content": SYSTEM_PROMPT_VQA_GENERATOR}, {"role": "user", "content": gen_content}],
                 client,
             )
             question, answer = _extract_qa(gen_text)
@@ -250,10 +252,13 @@ async def generate_qa(
                 continue
 
             rev_text = await call_llm(
-                [{"role": "system", "content": SYSTEM_PROMPT_VQA_REVIEWER},
-                 {"role": "user",   "content": _reviewer_prompt(
-                     user_prompt, question, answer, raw_findings, raw_impression
-                 )}],
+                [
+                    {"role": "system", "content": SYSTEM_PROMPT_VQA_REVIEWER},
+                    {
+                        "role": "user",
+                        "content": _reviewer_prompt(user_prompt, question, answer, raw_findings, raw_impression),
+                    },
+                ],
                 client,
             )
 
@@ -271,6 +276,7 @@ async def generate_qa(
 # Record processing
 # =============================================================================
 
+
 async def process_record(
     record: dict,
     tier_targets: dict,
@@ -278,7 +284,7 @@ async def process_record(
     client: AsyncOpenAI,
 ) -> list:
     """Generate all VQA pairs for one study."""
-    conditions          = record.get("conditions", [])
+    conditions = record.get("conditions", [])
     negative_conditions = record.get("negative_conditions", [])
     raw_f = record.get("raw_findings", "")
     raw_i = record.get("raw_impression", "")
@@ -292,10 +298,10 @@ async def process_record(
     )
 
     base = {
-        "ID":            record["study_instance_uid"],
-        "3Dimage":       [],
+        "ID": record["study_instance_uid"],
+        "3Dimage": [],
         "conversations": [{"from": "human", "value": clinical_context.strip()}],
-        "modality_map":  {},
+        "modality_map": {},
     }
 
     outputs: list = []
@@ -309,18 +315,20 @@ async def process_record(
                 if result is None:
                     continue
                 rec = dict(base)
-                rec["QAs"] = [{
-                    "Source Variable":    f"{cond}_tier{tier_id}",
-                    "Question Type ID":   _QTYPE_FOR_TIER[tier_id],
-                    "Question Type":      TIERS[tier_id]["name"],
-                    "Question":           result["question"],
-                    "Answer":             result["answer"],
-                    "Answer Text":        result["answer"],
-                    "Tier":               tier_id,
-                    "Condition":          cond,
-                    "Polarity":           "positive",
-                    "Number of Attempts": result["num_attempts"],
-                }]
+                rec["QAs"] = [
+                    {
+                        "Source Variable": f"{cond}_tier{tier_id}",
+                        "Question Type ID": _QTYPE_FOR_TIER[tier_id],
+                        "Question Type": TIERS[tier_id]["name"],
+                        "Question": result["question"],
+                        "Answer": result["answer"],
+                        "Answer Text": result["answer"],
+                        "Tier": tier_id,
+                        "Condition": cond,
+                        "Polarity": "positive",
+                        "Number of Attempts": result["num_attempts"],
+                    }
+                ]
                 outputs.append(rec)
 
     for absent_cond in negative_conditions:
@@ -329,18 +337,20 @@ async def process_record(
         if result is None:
             continue
         rec = dict(base)
-        rec["QAs"] = [{
-            "Source Variable":    f"{absent_cond}_tier1_negative",
-            "Question Type ID":   2,
-            "Question Type":      TIERS[1]["name"],
-            "Question":           result["question"],
-            "Answer":             "No",
-            "Answer Text":        "No",
-            "Tier":               1,
-            "Condition":          absent_cond,
-            "Polarity":           "negative",
-            "Number of Attempts": result["num_attempts"],
-        }]
+        rec["QAs"] = [
+            {
+                "Source Variable": f"{absent_cond}_tier1_negative",
+                "Question Type ID": 2,
+                "Question Type": TIERS[1]["name"],
+                "Question": result["question"],
+                "Answer": "No",
+                "Answer Text": "No",
+                "Tier": 1,
+                "Condition": absent_cond,
+                "Polarity": "negative",
+                "Number of Attempts": result["num_attempts"],
+            }
+        ]
         outputs.append(rec)
 
     return outputs
@@ -349,6 +359,7 @@ async def process_record(
 # =============================================================================
 # Checkpoint helpers
 # =============================================================================
+
 
 def _checkpoint_path(output_path: str) -> str:
     return output_path.replace(".json", ".checkpoint.json")
@@ -378,11 +389,12 @@ def _save_checkpoint(output_path: str, done_ids: set, all_records: list) -> None
 # Main
 # =============================================================================
 
+
 async def main(args):
     with open(args.input, "r", encoding="utf-8") as f:
         records = json.load(f)
 
-    valid  = [r for r in records if not r.get("parse_error") and r.get("findings")]
+    valid = [r for r in records if not r.get("parse_error") and r.get("findings")]
     normal = [r for r in records if r.get("conditions") == ["NORMAL"]]
     print(f"Loaded {len(records)} records. Valid: {len(valid)}, Normal: {len(normal)}")
 
@@ -401,7 +413,7 @@ async def main(args):
 
     if valid:
         semaphore = asyncio.Semaphore(args.concurrency)
-        client    = create_client()
+        client = create_client()
         batch_buf: list = []
 
         async def _process(rec):
@@ -426,9 +438,9 @@ async def main(args):
     print(f"\nSaved {len(all_records)} VQA records → {args.output}")
 
     if all_records:
-        cond_ctr  = Counter(r["QAs"][0]["Condition"] for r in all_records if r.get("QAs"))
-        tier_ctr  = Counter(r["QAs"][0]["Tier"]      for r in all_records if r.get("QAs"))
-        polar_ctr = Counter(r["QAs"][0]["Polarity"]  for r in all_records if r.get("QAs"))
+        cond_ctr = Counter(r["QAs"][0]["Condition"] for r in all_records if r.get("QAs"))
+        tier_ctr = Counter(r["QAs"][0]["Tier"] for r in all_records if r.get("QAs"))
+        polar_ctr = Counter(r["QAs"][0]["Polarity"] for r in all_records if r.get("QAs"))
         print("Condition distribution:", dict(cond_ctr))
         print("Tier distribution:     ", dict(tier_ctr))
         print("Polarity distribution: ", dict(polar_ctr))
@@ -436,13 +448,13 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description="Generate multi-granularity VQA pairs (Step 3).")
-    parser.add_argument("--input",       default="dataset/condition_assignments.json")
-    parser.add_argument("--output",      default="dataset/vqa_pairs.json")
+    parser.add_argument("--input", default="dataset/condition_assignments.json")
+    parser.add_argument("--output", default="dataset/vqa_pairs.json")
     parser.add_argument("--concurrency", type=int, default=64)
     args = parser.parse_args()
 
     time_now = datetime.now()
-    log_dir  = os.path.join("logs", "generate_vqa", time_now.strftime("%Y-%m-%d"))
+    log_dir = os.path.join("logs", "generate_vqa", time_now.strftime("%Y-%m-%d"))
     os.makedirs(log_dir, exist_ok=True)
     logging.basicConfig(
         filename=os.path.join(log_dir, time_now.strftime("%H-%M-%S.log")),

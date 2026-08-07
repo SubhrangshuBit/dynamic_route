@@ -3,16 +3,85 @@
 
 import os
 import json
+import random
 import warnings
 import argparse
 import yaml
 
 import torch
 
+# =============================================================================
+# LoRA config printer
+# =============================================================================
+
+
+def print_lora_eval_config(config: dict, target_modules: list) -> None:
+    """
+    Print the resolved LoRA configuration as a YAML block that can be
+    copy-pasted directly into eval_config.yml → lora_target_modules.
+    """
+    bar = "=" * 70
+    lines = [
+        f"\n{bar}",
+        "  LORA CONFIG — copy-paste into eval_config.yml",
+        bar,
+        f"lora_r: {config.get('lora_r', 8)}",
+        f"lora_alpha: {config.get('lora_alpha', 16)}",
+        f"lora_dropout: {config.get('lora_dropout', 0.05)}",
+    ]
+
+    rank_pattern = config.get("lora_rank_pattern")
+    if rank_pattern:
+        lines.append("lora_rank_pattern:")
+        for k, v in rank_pattern.items():
+            lines.append(f"  '{k}': {v}")
+
+    alpha_pattern = config.get("lora_alpha_pattern")
+    if alpha_pattern:
+        lines.append("lora_alpha_pattern:")
+        for k, v in alpha_pattern.items():
+            lines.append(f"  '{k}': {v}")
+
+    lines.append(f"lora_target_modules:  # {len(target_modules)} resolved modules")
+    for m in target_modules:
+        lines.append(f'  - "{m}"')
+
+    lines.append(bar + "\n")
+    print("\n".join(lines))
+
+
+# =============================================================================
+# Reproducibility
+# =============================================================================
+
+
+def seed_everything(seed: int = 42) -> None:
+    """Seed all relevant RNGs for reproducibility."""
+    random.seed(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    # Required for deterministic cuBLAS matmuls on CUDA >= 10.2
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    try:
+        import numpy as np
+
+        np.random.seed(seed)
+    except ImportError:
+        pass
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    # warn_only=True: log non-deterministic ops instead of crashing
+    # (flash_attention_2 is inherently non-deterministic; swap to
+    #  attn_implementation="sdpa" if bit-exact reproducibility is required)
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    print(f"Seed set to {seed}")
+
 
 # =============================================================================
 # Config
 # =============================================================================
+
 
 def load_dataset(path: str, config, processor):
     """Load a RadiologyDataset from a JSON file or directory of JSONs, wrapped in MRIVideoDataset."""
@@ -21,6 +90,7 @@ def load_dataset(path: str, config, processor):
 
     if os.path.isdir(path):
         import glob
+
         json_paths = sorted(glob.glob(os.path.join(path, "*.json")))
         if not json_paths:
             raise FileNotFoundError(f"No JSON files found under {path}")
@@ -31,14 +101,21 @@ def load_dataset(path: str, config, processor):
     return MRIVideoDataset(raw, config, processor)
 
 
+def load_config(file_name, overrides=None):
+    """Load and resolve variable substitutions in a YAML config file.
 
-
-def load_config(file_name):
-    """Load and resolve variable substitutions in a YAML config file."""
+    overrides: optional dict of key/value pairs applied to the raw config
+    *before* ``${...}`` template substitution, so path templates like
+    ``save_dir: "save_folder/checkpoints/${experiment_name}/..."`` pick up the
+    overridden values.
+    """
     from string import Template
 
     with open(file_name, "r") as fopen:
         config = yaml.load(fopen, Loader=yaml.FullLoader)
+
+    if overrides:
+        config.update(overrides)
 
     def _resolve(obj, mapping):
         if isinstance(obj, dict):
@@ -57,6 +134,7 @@ def load_config(file_name):
 # =============================================================================
 # Logging
 # =============================================================================
+
 
 class CustomStream:
     """Dual output stream: writes to both a log file and the console."""
@@ -159,9 +237,10 @@ def pretty_print_qa(
 
 
 def _probe_video(url: str):
-    """Return (n_frames, duration_s) for a local video URL, or (None, None) on failure."""
+    """Return (n_frames, duration_s) for a local video file path or file:// URL, or (None, None) on failure."""
     try:
         import cv2
+
         path = url.replace("file://", "")
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
@@ -210,6 +289,16 @@ def _render_conversation(conversation: list, max_chars: int) -> str:
                     fname = os.path.basename(url.replace("file://", ""))
                     tag = f"<video> [{fname}]"
                 lines.append(f"  ║    {mod}: {tag}")
+            elif itype == "video":
+                path = item.get("_path", "")
+                n_frames, dur_s = _probe_video(path) if path else (None, None)
+                mod = current_modality or "video"
+                if n_frames is not None:
+                    tag = f"<video> ×{n_frames} frames [{dur_s:.0f}s @ 1fps]"
+                else:
+                    fname = os.path.basename(path) if path else ""
+                    tag = f"<video> [{fname}]" if fname else "<video>"
+                lines.append(f"  ║    {mod}: {tag}")
         lines.append(f"  ╚{'═' * 48}")
     return "\n".join(lines)[:max_chars]
 
@@ -217,6 +306,7 @@ def _render_conversation(conversation: list, max_chars: int) -> str:
 # =============================================================================
 # Training helpers
 # =============================================================================
+
 
 def get_assistant_marker_variants(tokenizer, markers=None):
     """Get token-id variants for assistant turn markers (for label masking)."""
@@ -243,7 +333,7 @@ def mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants):
         found = False
         for token_tuple, marker_len in marker_variants:
             for j in range(len(ids_list) - marker_len + 1):
-                if tuple(ids_list[j: j + marker_len]) == token_tuple:
+                if tuple(ids_list[j : j + marker_len]) == token_tuple:
                     labels[i, : j + marker_len] = -100
                     found = True
                     break

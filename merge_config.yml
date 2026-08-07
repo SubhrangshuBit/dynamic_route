@@ -1,7 +1,8 @@
 # Experiment
 # =============================================================================
-experiment_name: 'experiment_A'
-dataset_name: 'Hemorrhage'
+seed: 42
+dataset_name: 'train'
+experiment_name: 'train'
 
 # =============================================================================
 # Model
@@ -12,24 +13,38 @@ model_id: "Qwen/Qwen3.5-4B"
 # LoRA (set use_lora: True to enable)
 # =============================================================================
 use_lora: True
-lora_r: 64
-lora_alpha: 128
-lora_dropout: 0.05
-lora_target_modules: ["visual.blocks.22.attn.qkv", "visual.blocks.23.attn.qkv"]
+
 lora_path: [
-  'save_folder/checkpoints/${experiment_name}/Hemorrhage/checkpoint-300',
-  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/checkpoint-300',
-  'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/checkpoint-300',
+  'save_folder/checkpoints/${experiment_name}/Hemorrhage/seed42/checkpoint-???',
+  'save_folder/checkpoints/${experiment_name}/TemporalAtrophy/seed42/checkpoint-???',
+  'save_folder/checkpoints/${experiment_name}/FrontalAtrophy/seed42/checkpoint-???',
 ]
 
-# Optional: unfreeze vision components alongside LoRA
+# Optional: merge multiple LoRA adapters (LINEAR / TIES / DARE-TIES)
+lora_merge_density: 1.0
+lora_merge_weights: [1.0, 1.0, 1.0]
+lora_merge_combination_type: "ties"
+
+# Optional: normalise each adapter's task vector to a shared per-layer
+# Frobenius norm before merging.  Prevents a high-magnitude adapter from
+# dominating the additive sum (τ₁ + τ₂ + τ₃).  Recommended when the
+# magnitude-proportion table shows large frac imbalances (> ~0.5 for one task).
+lora_normalize_task_vectors: False
+
+# Optional: per-scope lambda applied to the merged adapter after
+# add_weighted_adapter.  Vision encoder blocks are very orthogonal
+# (cos-sim < 0.005) and can be merged at full strength; LM attention layers
+# show more interference (up to 0.027) and benefit from a smaller λ to damp
+# destructive cancellation.  Set vis: 1.0 and tune lm: between 0.5 and 1.0.
+# Comment out or remove this key to skip scope-aware scaling entirely.
+# lora_scope_lambda:
+#   vis: 1.0
+#   lm: 0.7
+
+# DO NOT: unfreeze vision components alongside LoRA
 train_vision_encoder: False
 train_vision_merger: False
 
-# Optional: merge multiple LoRA adapters (TIES / DARE-TIES)
-lora_merge_density: 1
-lora_merge_weights: [1.0, 1.0, 1.0]
-lora_merge_combination_type: "linear"
 
 # =============================================================================
 # Dataset
@@ -49,7 +64,7 @@ n_splits: 3
 # MRI Configuration
 # =============================================================================
 img_size: 128            # Frame resolution (pixels)
-num_slice: 64           # Max slices selected per volume
+num_slice: 32            # Max slices selected per volume (must match train_config)
 temporal_merge_size: 2   # Frame count must be divisible by this
 
 # =============================================================================
@@ -70,7 +85,7 @@ max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
 
-# Precision (bf16 recommended for Ampere+ GPUs)
+# Precision (bf16 recommended)
 fp16: False
 bf16: True
 
@@ -103,5 +118,5 @@ video_folder:    "vllm_cache/merged/${dataset_name}/"
 # =============================================================================
 # HuggingFace tokens (replace with your own or use environment variables)
 # =============================================================================
-hf_read_token: ""   # Set HF_TOKEN env var or paste your read token here
-hf_write_token: ""  # Optional: for pushing models to HuggingFace Hub
+hf_read_token: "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"   # Set HF_TOKEN env var or paste your read token here
+hf_write_token: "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"  # Optional: for pushing models to HuggingFace Hub

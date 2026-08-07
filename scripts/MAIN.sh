@@ -1,22 +1,30 @@
 #!/bin/bash -l
-#-S /bin/bash
-#$ -P vkolagrp
-#$ -pe omp 16
-#$ -m bea
-#$ -l gpus=2
-#$ -l gpu_memory=48G
-#$ -N eval_experiment_A
-#$ -l h_rt=12:00:00
-#$ -o logs/experiment_A/$JOB_NAME.$JOB_ID.out
-#$ -e logs/experiment_A/$JOB_NAME.$JOB_ID.err
+# scripts/MAIN.sh — Submit training jobs across multiple seeds.
+# Each seed x dataset combination is an independent qsub job with its own
 
-# Access the current working directory
+set -euo pipefail
 cd /projectnb/vkolagrp/sbit/dynamic_route
 
-# Job script logs
-mkdir -p logs/experiment_A
+submit() {
+    local exp="$1" ds="$2" seed="$3"
+    local job_name="TR_${exp}_${ds}_seed${seed}"
+    local log_dir="logs/${exp}/${ds}/seed${seed}"
+    mkdir -p "$log_dir"
 
-# Activate the environment
+    qsub \
+        -N  "$job_name" \
+        -o  "${log_dir}/${job_name}.\$JOB_ID.out" \
+        -e  "${log_dir}/${job_name}.\$JOB_ID.err" \
+        -P  vkolagrp \
+        -pe omp 16 \
+        -m  bea \
+        -l  gpus=1 \
+        -l  gpu_memory=48G \
+        -l  h_rt=12:00:00 \
+        << EOF
+#!/bin/bash -l
+cd /projectnb/vkolagrp/sbit/dynamic_route
+
 module load cuda/12.8
 module load gcc/12.2.0
 module load python3/3.12.4
@@ -24,34 +32,41 @@ module load openmpi
 module load uv
 source dymerge/bin/activate
 
-# Environment variables
-export NLTK_DATA=/projectnb/vkolagrp/$USER/.cache/nltk_data # NLTK data
-export HF_HOME=/projectnb/vkolagrp/$USER/huggingface # Hugging Face home
-export TRANSFORMERS_CACHE=$HF_HOME/transformers # Transformers cache
-export HF_DATASETS_CACHE=$HF_HOME/datasets # Hugging Face datasets cache
-export VLLM_CACHE_ROOT=/projectnb/vkolagrp/$USER/.cache/vllm_cache # vLLM cache
-export TRITON_CACHE_DIR=/projectnb/vkolagrp/$USER/triton/.triton # Triton cache
-export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/$USER/.cache # Torch compile cache
-export TORCH_DISTRIBUTED_DEBUG=DETAIL # Torch distributed debug
-export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json" # Torch elastic error file
-export TOKENIZERS_PARALLELISM=false # Disable tokenizer parallelism
-export PYTORCH_ALLOC_CONF=expandable_segments:True # Reduce memory fragmentation
-export LD_LIBRARY_PATH=$MPI_DIR/lib:$LD_LIBRARY_PATH # MPI shared libraries for DeepSpeed
+export NLTK_DATA=/projectnb/vkolagrp/\$USER/.cache/nltk_data            # NLTK data
+export HF_HOME=/projectnb/vkolagrp/\$USER/huggingface                   # Hugging Face home
+export TRANSFORMERS_CACHE=\$HF_HOME/transformers                        # Transformers cache
+export HF_DATASETS_CACHE=\$HF_HOME/datasets                             # Hugging Face datasets cache
+export VLLM_CACHE_ROOT=/projectnb/vkolagrp/\$USER/.cache/vllm_cache     # vLLM cache
+export TRITON_CACHE_DIR=/projectnb/vkolagrp/\$USER/triton/.triton       # Triton cache
+export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/\$USER/.cache        # Torch compile cache
+export TORCH_DISTRIBUTED_DEBUG=DETAIL                                   # Torch distributed debug
+export TORCHELASTIC_ERROR_FILE="\$PWD/torchelastic_error.json"          # Torch elastic error file
+export TOKENIZERS_PARALLELISM=false                                     # Disable tokenizer parallelism
+export PYTORCH_ALLOC_CONF=expandable_segments:True                      # Reduce memory fragmentation
+export LD_LIBRARY_PATH=\$MPI_DIR/lib:\$LD_LIBRARY_PATH                  # MPI shared libraries for DeepSpeed
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/dymerge
 
-# Print GPU information
-FIRST_GPU=$(echo "$CUDA_VISIBLE_DEVICES" | cut -d',' -f1)
-GPU_UUID=$(nvidia-smi -i "$FIRST_GPU" --query-gpu=uuid --format=csv,noheader | head -n 1)
-NUM_GPUS=$(echo "$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
-echo "Assigned index=$CUDA_VISIBLE_DEVICES uuid=$GPU_UUID"
-echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
-echo "Using $NUM_GPUS GPUs"
+NUM_GPUS=\$(echo "\$CUDA_VISIBLE_DEVICES" | tr ',' '\n' | wc -l)
+echo "CUDA_VISIBLE_DEVICES=\$CUDA_VISIBLE_DEVICES | NUM_GPUS=\$NUM_GPUS"
 
-# Train the model
-accelerate launch \
-  --num_processes $NUM_GPUS \
-  --num_machines 1 \
-  --gpu_ids "$CUDA_VISIBLE_DEVICES" \
-  --mixed_precision bf16 \
-  --deepspeed_config_file configs/ds_config.json \
-  main.py
+accelerate launch \\
+  --num_processes \$NUM_GPUS \\
+  --num_machines 1 \\
+  --mixed_precision bf16 \\
+  --deepspeed_config_file configs/deepspeed/ds_config.json \\
+  main.py \\
+    --seed ${seed} \\
+    --dataset_name ${ds} \\
+    --experiment_name ${exp}
+EOF
+    echo "Submitted: $job_name (seed=${seed})"
+}
+
+# ==== Submit across 3 seeds ==== #
+# submit <experiment_base> <dataset> <seed>
+#   experiment_base : base experiment name
+#   dataset         : Hemorrhage | TemporalAtrophy | FrontalAtrophy | WhiteMatterHyperintensity
+#   seed            : integer seed
+for seed in 0; do
+    submit "ALL_LAYERS_SOFT_BAND_COL" "Hemorrhage" "$seed"
+done

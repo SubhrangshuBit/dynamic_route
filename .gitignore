@@ -12,6 +12,7 @@ logs/
 save_folder/
 vllm_cache/
 wandb/
+ARCHIVE/
 
 # Notebooks
 notebooks/
@@ -25,3 +26,6 @@ dataset/
 
 # Results
 results/
+
+# Experiments
+analysis/
