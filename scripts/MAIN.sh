@@ -3,18 +3,20 @@
 #$ -pe omp 32
 #$ -l gpus=2
 #$ -l gpu_memory=48G
-#$ -l h_rt=8:00:00
+#$ -l h_rt=12:00:00
 #$ -m bea
-#$ -o logs/qsub/$JOB_NAME.$JOB_ID.out
-#$ -e logs/qsub/$JOB_NAME.$JOB_ID.err
+#$ -N MAIN
+#$ -j y
+#$ -o logs/$JOB_NAME.$JOB_ID.log
 
-# qsub scripts/MAIN.sh <experiment> <datasets> <folds>
-#   qsub scripts/MAIN.sh O1_3CV "BMC BSH" "0 1 2"
+# Usage:
+#   qsub scripts/MAIN.sh <experiment> <datasets> <folds>
+#   qsub -N O1_BMC_f0 scripts/MAIN.sh O1_3CV BMC 0   # -N overrides the log name
+
 cd /projectnb/vkolagrp/sbit/dynamic_route
-EXPERIMENT="${1:-O1_3CV}"
+EXPERIMENT="${1:-B1_3CV}"
 read -r -a DATASETS <<< "${2:-BSH}"
 read -r -a FOLDS    <<< "${3:-0}"
-DEEPSPEED_CONFIG=configs/deepspeed/ds_config.json
 
 module load miniconda
 module load cuda/12.8
@@ -32,8 +34,9 @@ export TORCH_COMPILE_CACHE_DIR=/projectnb/vkolagrp/$USER/.cache
 export TORCHELASTIC_ERROR_FILE="$PWD/torchelastic_error.json"
 export TOKENIZERS_PARALLELISM=false
 export PYTORCH_ALLOC_CONF=expandable_segments:True
-export LD_LIBRARY_PATH=${MPI_DIR:-}/lib:${LD_LIBRARY_PATH:-}   # DeepSpeed needs the MPI libs
+export LD_LIBRARY_PATH=${MPI_DIR:-}/lib:${LD_LIBRARY_PATH:-}
 export PYTHONPATH=/projectnb/vkolagrp/sbit/dynamic_route/
+DEEPSPEED_CONFIG=configs/deepspeed/ds_config.json
 
 if [ -n "${CUDA_VISIBLE_DEVICES:-}" ]; then
     NUM_GPUS=$(tr ',' '\n' <<< "$CUDA_VISIBLE_DEVICES" | wc -l)

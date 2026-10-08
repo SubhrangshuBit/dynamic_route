@@ -12,11 +12,9 @@ from PIL import Image
 from decord import VideoReader, cpu
 from transformers.video_utils import VideoMetadata
 
-# =============================================================================
+
 # Frame normalization
 # =============================================================================
-
-
 def normalize_frame(frame):
     """Convert any input frame (PIL, numpy, torch) to PIL RGB image."""
     if isinstance(frame, Image.Image):
@@ -40,14 +38,13 @@ def normalize_frame(frame):
             return normalize_frame(frame.detach().cpu().numpy())
     except Exception:
         pass
-    raise ValueError(f"Unsupported frame type: {type(frame)}, shape: {getattr(frame, 'shape', None)}")
+    raise ValueError(
+        f"Unsupported frame type: {type(frame)}, shape: {getattr(frame, 'shape', None)}"
+    )
 
 
-# =============================================================================
 # Video writing
 # =============================================================================
-
-
 def generate_unique_video_path(video_folder, prefix="T1", ext=".mp4"):
     """Return a unique video path under video_folder (creates dir if needed)."""
     os.makedirs(video_folder, exist_ok=True)
@@ -94,7 +91,9 @@ def images_to_video(
         raise ValueError("Empty image list provided.")
     os.makedirs(video_folder, exist_ok=True)
 
-    video_path = generate_unique_video_path(video_folder=video_folder, prefix=modality_key)
+    video_path = generate_unique_video_path(
+        video_folder=video_folder, prefix=modality_key
+    )
     if not overwrite and os.path.exists(video_path):
         return video_path
 
@@ -106,7 +105,9 @@ def images_to_video(
             img = img.resize((image_size, image_size), Image.BICUBIC)
         processed.append(img)
 
-    processed = ensure_temporal_multiple(processed, temporal_merge_size=temporal_merge_size)
+    processed = ensure_temporal_multiple(
+        processed, temporal_merge_size=temporal_merge_size
+    )
 
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(video_path, fourcc, fps, (image_size, image_size))
@@ -119,10 +120,14 @@ def images_to_video(
     cap.release()
 
     if frame_count != len(processed):
-        imageio.mimsave(video_path, [np.array(img) for img in processed], fps=fps)
+        imageio.mimsave(
+            video_path, [np.array(img) for img in processed], fps=fps
+        )
 
     if frame_count < temporal_merge_size:
-        raise RuntimeError(f"Video has {frame_count} frames, less than temporal_merge_size={temporal_merge_size}")
+        raise RuntimeError(
+            f"Video has {frame_count} frames, less than temporal_merge_size={temporal_merge_size}"
+        )
     return video_path
 
 
@@ -144,11 +149,8 @@ def load_video_with_metadata(video_path):
     )
 
 
-# =============================================================================
 # Slice selection
 # =============================================================================
-
-
 def select_slices(sample, sample_key="full_modality_images", num_slice=256):
     """
     Select evenly spaced slices from each volume in each modality.
@@ -173,7 +175,9 @@ def select_slices(sample, sample_key="full_modality_images", num_slice=256):
             elif total_slices <= num_slice:
                 sampled_volumes.append(list(vol))
             else:
-                indices = np.linspace(0, total_slices - 1, num_slice, dtype=int)
+                indices = np.linspace(
+                    0, total_slices - 1, num_slice, dtype=int
+                )
                 sampled_volumes.append([vol[i] for i in indices])
         volumes_per_modality.append(sampled_volumes)
     return modality_keys, volumes_per_modality

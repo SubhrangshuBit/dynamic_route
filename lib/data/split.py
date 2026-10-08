@@ -1,22 +1,3 @@
-#!/usr/bin/env python
-# coding=utf-8
-"""
-Dataset splitting utilities.
-
-Subcommands
------------
-nacc
-    Split an exploded NACC QA JSON into per-subset train/val/test.
-vqa
-    Build per-condition train/val splits from vqa_pairs.json (output of
-    vqa.py).  Enforces patient-level splits and a configurable
-    positive:negative ratio per condition.
-
-Run:
-    python lib/data/split.py nacc --input dataset/naccqa/NACC_DATA.json
-    python lib/data/split.py vqa  --input dataset/vqa_pairs.json --output_dir dataset/splits
-"""
-
 import re
 import json
 import random
@@ -27,11 +8,9 @@ from typing import Dict, List, Set, Tuple
 
 from sklearn.model_selection import train_test_split
 
-# =============================================================================
+
 # Shared IO + record accessors
-# =============================================================================
-
-
+# ----------------------------
 def load_json(path: Path):
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
@@ -56,9 +35,8 @@ def get_pid(rec: dict) -> str:
     return str(rec.get("ID", ""))
 
 
-# =============================================================================
 # NACC subcommand — stratified patient-level splitting
-# =============================================================================
+# ----------------------------------------------------
 
 # Maps each clinical subset to its NACC source variables
 NACC_SUBSET_DEFS: Dict[str, List[str]] = {
@@ -84,14 +62,8 @@ QTYPE_FAMILY: Dict[int, str] = {
 
 
 def normalize_label(qa: dict) -> str:
-    """Normalise a QA answer into a consistent label string for stratification.
-
-    NACC records carry the clinical label in ``Answer Text`` ("Yes"/"No" = the
-    abnormality's presence) and the question-level response in ``Answer``.  The
-    clinical cohorts (BMC/BSH/LHMC) have no ``Answer Text`` at all — their label
-    is the canonicalised ``Answer``.  The ``not text`` fallbacks below only fire
-    for that second case, so NACC keys (and hence the existing NACC folds) are
-    unchanged.
+    """
+    Normalise a QA answer into a consistent label string for stratification.
     """
     family = QTYPE_FAMILY.get(
         int(qa.get("Question Type ID") or 0), "letter_choice"
@@ -126,12 +98,6 @@ def _patient_strat_key(recs: List[dict]) -> str:
     is present (1) or absent (0).  The resulting sorted tuple is used as the
     stratum label so that patients with identical QA-answer profiles land in the
     same stratum.
-
-    This is more faithful than a dominant-pair key: a patient who has both a
-    Type-2 "Yes" and a Type-2 "No" record gets a distinct key from one who only
-    has Type-2 "No", so the rare answer classes (e.g. Stroke Type-2 "Yes" at
-    1.8 %) are preserved proportionally across all splits — not just through
-    the Normal/Abnormal pre-split.
     """
     qa_pairs = Counter(
         (
@@ -145,11 +111,8 @@ def _patient_strat_key(recs: List[dict]) -> str:
 
 
 def _collapse_rare_strata(strat: List[str], min_count: int = 2) -> List[str]:
-    """Merge strata with fewer than *min_count* samples into 'other'.
-
-    sklearn's train_test_split requires every stratum to have at least as many
-    samples as splits; merging tiny strata prevents a ValueError while keeping
-    all common strata intact.
+    """
+    Merge strata with fewer than min_count samples into other.
     """
     counts = Counter(strat)
     return [s if counts[s] >= min_count else "other" for s in strat]
@@ -162,13 +125,7 @@ def patient_split_stratified(
     seed: int = 42,
 ) -> Tuple[Set[str], Set[str], Set[str]]:
     """
-    Stratified train/val/test split of patient IDs (leakage-safe).
-
-    Stratification key is the dominant (question_type_id, answer) pair per
-    patient, so that rare answer classes (e.g. Stroke Yes/No ≈ 1.8 % "Yes")
-    are proportionally represented in every split.  Falls back to a simple
-    random split if the stratum distribution is still too skewed for sklearn.
-
+    Stratified train/val/test split of patient IDs.
     Returns (train_ids, val_ids, test_ids).
     """
     by_pid: Dict[str, List[dict]] = {}
@@ -241,8 +198,6 @@ def partition(
 
 
 def label_text(rec: dict) -> str:
-    """Label shown in the split summary: ``Answer Text`` when present (NACC),
-    otherwise ``Answer`` (clinical cohorts, which have no ``Answer Text``)."""
     qa = get_qa(rec)
     return (
         str(qa.get("Answer Text") or "").strip()
@@ -347,13 +302,10 @@ def validate_and_print(splits: Dict[str, List[dict]], name: str) -> None:
     print()
 
 
-# =============================================================================
-# Clinical subcommand — clinical-cohort QA splitting (no Normal/Abnormal label)
-# =============================================================================
+# Clinical subcommand — clinical-cohort QA splitting
+# --------------------------------------------------
 
-# The six closed-form question types the current codebase actually evaluates
-# (utils/metrics.py families + qa_types.py STRUCTURED_TYPE_IDS), with the allowed
-# label vocabulary per type.  Open-ended / classification types are dropped.
+# Open-ended / classification types are dropped.
 CLINICAL_STRUCTURED_ALLOWED: Dict[int, Dict[str, str]] = {
     2: {"YES": "Yes", "NO": "No"},  # Yes/No QA
     7: {"YES": "Yes", "NO": "No"},  # Opposite Statement (Contradiction)
@@ -366,12 +318,8 @@ CLINICAL_LETTER_TYPES = {3, 11, 12}
 
 
 def canonicalize_structured_answer(answer, type_id: int):
-    """Return the canonical label for a structured-type answer, or None if invalid.
-
-    Accepts only answers already in the type's allowed vocabulary (case- and
-    punctuation-insensitive, with optional "(B)"/"B." wrapping for letter types).
-    Verbose / off-vocabulary answers (e.g. "Cannot be determined", full sentences)
-    return None so the caller can drop them.
+    """
+    Return the canonical label for a structured-type answer, or None if invalid.
     """
     allowed = CLINICAL_STRUCTURED_ALLOWED.get(int(type_id))
     if not allowed:
@@ -386,10 +334,8 @@ def canonicalize_structured_answer(answer, type_id: int):
 def filter_clinical_records(
     records: List[dict],
 ) -> Tuple[List[dict], int, int]:
-    """Keep only QAs of the six structured types whose answer is in-vocabulary.
-
-    Records are exploded (one QA each); a record is dropped when its QA is off-type
-    or its answer is invalid.  Returns (kept_records, n_dropped_type, n_dropped_answer).
+    """
+    Keep only QAs of the six structured types whose answer is in-vocabulary.
     """
     kept: List[dict] = []
     dropped_type = dropped_answer = 0
@@ -418,140 +364,8 @@ def filter_clinical_records(
     return kept, dropped_type, dropped_answer
 
 
-# =============================================================================
-# VQA subcommand — condition-based splitting
-# =============================================================================
-
-VQA_CONDITIONS = ["HEM", "TUM", "MS", "SVD", "ATR"]
-
-
-def patient_split_random(
-    pids: List[str],
-    val_fraction: float,
-    seed: int,
-) -> Tuple[Set[str], Set[str]]:
-    """Simple random patient-level train/val split."""
-    rng = random.Random(seed)
-    unique = sorted(set(pids))
-    rng.shuffle(unique)
-    n_val = max(1, round(len(unique) * val_fraction))
-    val_pids = set(unique[:n_val])
-    train_pids = set(unique[n_val:])
-    return train_pids, val_pids
-
-
-def build_condition_split(
-    condition: str,
-    all_records: list,
-    val_fraction: float,
-    pos_neg_ratio: float,
-    seed: int,
-) -> Tuple[list, list]:
-    """
-    Build train and val lists for one condition.
-
-    Positives: records where QA Condition == condition and Polarity == positive.
-    Negatives: records where QA Condition == condition and Polarity == negative.
-    Patient-level split is computed from positives; cross-condition negatives whose
-    patient belongs to neither split are distributed proportionally.
-    """
-    positives = [
-        r
-        for r in all_records
-        if get_qa(r).get("Condition") == condition
-        and get_qa(r).get("Polarity") == "positive"
-    ]
-    negatives = [
-        r
-        for r in all_records
-        if get_qa(r).get("Condition") == condition
-        and get_qa(r).get("Polarity") == "negative"
-    ]
-
-    if not positives:
-        print(f"  [{condition}] No positive examples found — skipping.")
-        return [], []
-
-    pos_pids = [get_pid(r) for r in positives]
-    train_pids, val_pids = patient_split_random(pos_pids, val_fraction, seed)
-
-    pos_train = [r for r in positives if get_pid(r) in train_pids]
-    pos_val = [r for r in positives if get_pid(r) in val_pids]
-
-    neg_train_pool = [r for r in negatives if get_pid(r) in train_pids]
-    neg_val_pool = [r for r in negatives if get_pid(r) in val_pids]
-    neg_other = [
-        r
-        for r in negatives
-        if get_pid(r) not in train_pids and get_pid(r) not in val_pids
-    ]
-
-    rng = random.Random(seed + 1)
-    rng.shuffle(neg_other)
-    split_point = round(len(neg_other) * (1 - val_fraction))
-    neg_train_pool.extend(neg_other[:split_point])
-    neg_val_pool.extend(neg_other[split_point:])
-
-    def balance(pos: list, neg: list, ratio: float, rng) -> list:
-        target_neg = round(len(pos) * (1 - ratio) / ratio)
-        if len(neg) > target_neg:
-            neg = rng.sample(neg, target_neg)
-        return pos + neg
-
-    train_records = balance(pos_train, neg_train_pool, pos_neg_ratio, rng)
-    val_records = balance(pos_val, neg_val_pool, pos_neg_ratio, rng)
-    rng.shuffle(train_records)
-    rng.shuffle(val_records)
-    return train_records, val_records
-
-
-def vqa_split_stats(condition: str, train: list, val: list) -> dict:
-    def summarize(records: list) -> dict:
-        qa_list = [get_qa(r) for r in records]
-        return {
-            "n_records": len(records),
-            "n_patients": len({get_pid(r) for r in records}),
-            "n_positive": sum(
-                1 for q in qa_list if q.get("Polarity") == "positive"
-            ),
-            "n_negative": sum(
-                1 for q in qa_list if q.get("Polarity") == "negative"
-            ),
-            "tier_dist": dict(Counter(q.get("Tier") for q in qa_list)),
-        }
-
-    return {
-        "condition": condition,
-        "train": summarize(train),
-        "val": summarize(val),
-    }
-
-
-def print_vqa_summary(all_stats: list) -> None:
-    sep = "-" * 80
-    print(sep)
-    print(
-        f"{'Condition':<8} {'Split':<8} {'Records':>8} {'Patients':>9} "
-        f"{'Pos':>6} {'Neg':>6} {'T1':>6} {'T2':>6} {'T3':>6} {'T4':>6}"
-    )
-    print(sep)
-    for s in all_stats:
-        for split_name in ("train", "val"):
-            d = s[split_name]
-            td = d["tier_dist"]
-            print(
-                f"{s['condition']:<8} {split_name:<8} {d['n_records']:>8} {d['n_patients']:>9} "
-                f"{d['n_positive']:>6} {d['n_negative']:>6} "
-                f"{td.get(1,0):>6} {td.get(2,0):>6} {td.get(3,0):>6} {td.get(4,0):>6}"
-            )
-    print(sep)
-
-
-# =============================================================================
-# Entry points
-# =============================================================================
-
-
+# Main functions
+# --------------
 def main_nacc(args) -> None:
     records = load_json(Path(args.input))
     normal_ids = load_json(Path(args.normal_json))

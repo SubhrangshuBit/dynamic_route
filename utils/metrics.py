@@ -5,7 +5,13 @@ import re
 from collections import defaultdict
 
 import numpy as np
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, matthews_corrcoef
+from sklearn.metrics import (
+    accuracy_score,
+    f1_score,
+    precision_score,
+    recall_score,
+    matthews_corrcoef,
+)
 
 # =============================================================================
 # Question type → evaluation family
@@ -126,7 +132,12 @@ def classification_metrics_per_option(pred_norm_list, ref_norm_list):
         prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = 2 * prec * rec / (prec + rec) if (prec + rec) > 0 else 0.0
-        option_wise[c] = {"precision": prec, "recall": rec, "f1": f1, "support": int(support)}
+        option_wise[c] = {
+            "precision": prec,
+            "recall": rec,
+            "f1": f1,
+            "support": int(support),
+        }
         precs.append(prec)
         recs.append(rec)
         f1s.append(f1)
@@ -149,68 +160,21 @@ def compute_metrics(ground_truths, predictions):
     """Compute accuracy, macro precision/recall/F1."""
     return {
         "accuracy": accuracy_score(ground_truths, predictions),
-        "precision": precision_score(ground_truths, predictions, average="macro", zero_division=0),
-        "recall": recall_score(ground_truths, predictions, average="macro", zero_division=0),
-        "f1": f1_score(ground_truths, predictions, average="macro", zero_division=0),
+        "precision": precision_score(
+            ground_truths, predictions, average="macro", zero_division=0
+        ),
+        "recall": recall_score(
+            ground_truths, predictions, average="macro", zero_division=0
+        ),
+        "f1": f1_score(
+            ground_truths, predictions, average="macro", zero_division=0
+        ),
     }
 
 
-def compute_clinical_metrics(ground_truths, predictions, answer_texts):
-    """
-    Compute clinical-label-level accuracy and macro F1 by mapping each QA
-    record's formatted-answer outcome back to the underlying binary clinical
-    finding (Normal / Abnormal).
-
-    Motivation: for severely imbalanced datasets (e.g. 97% Normal), a model
-    that predicts Normal for every patient achieves ~97% formatted-answer
-    accuracy while being clinically useless.  This function makes that collapse
-    visible by reporting per-class accuracy and the macro F1 over clinical labels.
-
-    Args:
-        ground_truths: Gold formatted answers ("Yes", "A", "False", …).
-        predictions:   Model predicted answers (same length).
-        answer_texts:  Absolute clinical labels per record ("Normal" or "Abnormal"),
-                       sourced from path_labels.  "Abnormal" → Abnormal; else → Normal.
-
-    Returns:
-        dict with keys:
-            normal_accuracy    – fraction of Normal records answered correctly.
-            abnormal_accuracy  – fraction of Abnormal records answered correctly.
-            balanced_accuracy  – unweighted mean of Normal and Abnormal recall
-                                 (= (sensitivity + specificity) / 2).
-            n_normal           – total Normal records in the input.
-            n_abnormal         – total Abnormal records in the input.
-    """
-    true_c, pred_c = [], []
-    for pred, gt, at in zip(predictions, ground_truths, answer_texts):
-        clinical = "Abnormal" if str(at).strip().lower() in ("yes", "abnormal") else "Normal"
-        # Infer the model's clinical prediction from whether it got the formatted
-        # answer right.  For binary question types (Yes/No, True/False, A/B) this
-        # is exact; for 3-option MCQ it is an approximation.
-        correct = str(pred).strip() == str(gt).strip()
-        inferred = clinical if correct else ("Abnormal" if clinical == "Normal" else "Normal")
-        true_c.append(clinical)
-        pred_c.append(inferred)
-
-    option_wise, macro = classification_metrics_per_option(pred_c, true_c)
-    norm = option_wise.get("Normal", {"recall": 0.0, "f1": 0.0, "support": 0})
-    abn = option_wise.get("Abnormal", {"recall": 0.0, "f1": 0.0, "support": 0})
-    normal_acc = float(norm["recall"])
-    abnormal_acc = float(abn["recall"])
-    return {
-        "normal_accuracy": normal_acc,
-        "abnormal_accuracy": abnormal_acc,
-        "balanced_accuracy": (normal_acc + abnormal_acc) / 2.0,
-        # Matthews correlation over the binary clinical labels: robust to imbalance
-        # and ~0 under majority-class collapse, so it is a safe model-selection metric
-        # (unlike accuracy/macro-F1, which reward predicting the majority class).
-        "mcc": float(matthews_corrcoef(true_c, pred_c)) if len(set(true_c)) > 1 and len(set(pred_c)) > 1 else 0.0,
-        "n_normal": int(norm["support"]),
-        "n_abnormal": int(abn["support"]),
-    }
-
-
-def compute_qa_metrics(ground_truths, predictions, question_type_ids=None, question_types=None):
+def compute_qa_metrics(
+    ground_truths, predictions, question_type_ids=None, question_types=None
+):
     """
     Question-type-aware evaluation: normalize by family, compute accuracy and per-option metrics.
 
@@ -227,7 +191,9 @@ def compute_qa_metrics(ground_truths, predictions, question_type_ids=None, quest
     """
     N = len(predictions)
     if len(ground_truths) != N:
-        raise ValueError(f"Length mismatch: {N} predictions vs {len(ground_truths)} ground truths")
+        raise ValueError(
+            f"Length mismatch: {N} predictions vs {len(ground_truths)} ground truths"
+        )
 
     if question_type_ids is not None:
         families = [qa_family(qtid) for qtid in question_type_ids]
@@ -245,7 +211,9 @@ def compute_qa_metrics(ground_truths, predictions, question_type_ids=None, quest
         correct.append(float(pn == rn))
 
     accuracy = float(np.mean(correct)) if N else 0.0
-    option_wise, macro_overall = classification_metrics_per_option(pred_norms, ref_norms)
+    option_wise, macro_overall = classification_metrics_per_option(
+        pred_norms, ref_norms
+    )
 
     overall = {
         "accuracy": accuracy,
@@ -260,12 +228,16 @@ def compute_qa_metrics(ground_truths, predictions, question_type_ids=None, quest
         type_groups = defaultdict(list)
         for i, qt in enumerate(qtypes_list):
             type_groups[qt].append(i)
-        for qt, indices in sorted(type_groups.items(), key=lambda x: str(x[0])):
+        for qt, indices in sorted(
+            type_groups.items(), key=lambda x: str(x[0])
+        ):
             qt_preds = [pred_norms[i] for i in indices]
             qt_refs = [ref_norms[i] for i in indices]
             qt_corr = [correct[i] for i in indices]
             qt_acc = float(np.mean(qt_corr)) if qt_corr else 0.0
-            qt_option, qt_macro = classification_metrics_per_option(qt_preds, qt_refs)
+            qt_option, qt_macro = classification_metrics_per_option(
+                qt_preds, qt_refs
+            )
             per_type[qt] = {
                 "n_samples": len(indices),
                 "accuracy": qt_acc,

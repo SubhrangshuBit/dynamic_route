@@ -11,14 +11,16 @@ from huggingface_hub import snapshot_download
 from safetensors.torch import load_file, save_file
 from transformers import AutoModelForImageTextToText
 
-# ---------------------------------------------------------------------------
 # vLLM checkpoint key remapping
-# ---------------------------------------------------------------------------
+# =============================================================================
 # HF Trainer saves Qwen3.5 weights with key prefixes that don't match what
 # vLLM's weight mapper expects. Order matters: most specific prefixes first.
 _PREFIX_RULES = [
     ("model.language_model.visual.", "model.visual."),
-    ("model.language_model.language_model.language_model.", "model.language_model."),
+    (
+        "model.language_model.language_model.language_model.",
+        "model.language_model.",
+    ),
     ("model.language_model.language_model.", "model.language_model."),
     ("model.language_model.model.", "model.language_model."),
     ("language_model.language_model.", "model.language_model."),
@@ -32,7 +34,9 @@ def _remap_vllm_key(key):
     for old, new in _PREFIX_RULES:
         if key.startswith(old):
             return new + key[len(old) :]
-    if key.startswith("language_model.") and not key.startswith("language_model.lm_head."):
+    if key.startswith("language_model.") and not key.startswith(
+        "language_model.lm_head."
+    ):
         return "model." + key
     if key.startswith("visual.") and not key.startswith("model.visual."):
         return "model." + key
@@ -44,7 +48,11 @@ def _remap_checkpoint_keys(merged_dir):
     Rewrite model.safetensors in-place with vLLM-compatible key names.
     Handles both single-file and multi-shard safetensors checkpoints.
     """
-    candidates = sorted(f for f in os.listdir(merged_dir) if f.endswith(".safetensors") and f.startswith("model"))
+    candidates = sorted(
+        f
+        for f in os.listdir(merged_dir)
+        if f.endswith(".safetensors") and f.startswith("model")
+    )
     if not candidates:
         return
 
@@ -69,7 +77,9 @@ def _remap_checkpoint_keys(merged_dir):
     for fn in candidates:
         os.remove(os.path.join(merged_dir, fn))
     save_file(new_sd, os.path.join(merged_dir, "model.safetensors"))
-    print(f"Remapped {n_remapped}/{len(new_sd)} checkpoint keys for vLLM compatibility")
+    print(
+        f"Remapped {n_remapped}/{len(new_sd)} checkpoint keys for vLLM compatibility"
+    )
 
 
 # transformers>=5 re-serialises the tokenizer/processor in a format the 4.x builds used
@@ -91,7 +101,9 @@ def copy_base_tokenizer_assets(base_model_id, merged_dir):
     src = (
         base_model_id
         if os.path.isdir(base_model_id)
-        else snapshot_download(base_model_id, allow_patterns=list(_TOKENIZER_ASSETS))
+        else snapshot_download(
+            base_model_id, allow_patterns=list(_TOKENIZER_ASSETS)
+        )
     )
     copied = []
     for name in _TOKENIZER_ASSETS:
@@ -103,15 +115,6 @@ def copy_base_tokenizer_assets(base_model_id, merged_dir):
             shutil.copyfile(src_path, dst_path)
             copied.append(name)
     print(f"Copied tokenizer/processor files from {src}: {', '.join(copied)}")
-
-
-def _get_model_limits(model_name):
-    """Return (max_model_len, max_tokens) for known model families."""
-    if "medgemma" in model_name:
-        return 131072, 8192
-    if "Qwen" in model_name:
-        return 32768, 1024
-    return 32768, 1024
 
 
 def _extract_lora_tag(adapter_path):
@@ -159,65 +162,17 @@ def get_merged_path(lora_paths, config):
     """
     if isinstance(lora_paths, str):
         lora_paths = [lora_paths]
-    adapter_paths = [os.path.abspath(os.path.expanduser(p)) for p in lora_paths]
+    adapter_paths = [
+        os.path.abspath(os.path.expanduser(p)) for p in lora_paths
+    ]
 
     experiment_name = config.get("experiment_name", "experiment")
-    base_dir = os.path.abspath(os.path.join("save_folder", "checkpoints", experiment_name))
+    base_dir = os.path.abspath(
+        os.path.join("save_folder", "checkpoints", experiment_name)
+    )
     tags = "_".join(_extract_lora_tag(p) for p in adapter_paths)
     tags = config.get("lora_merge_combination_type", "avg") + "_" + tags
     return os.path.join(base_dir, f"merged/{tags}")
-
-
-def _normalize_task_vectors(peft_model, adapter_names):
-    """
-    Normalize each adapter's task vector ΔW = B @ A to a common per-layer
-    Frobenius norm before merging.
-
-    Motivation: two adapters can be perfectly orthogonal in direction yet have
-    wildly different L2 norms.  When τ₁ + τ₂ + τ₃ is computed additively, the
-    largest-norm adapter dominates; the others are effectively drowned out.
-    Normalising to a shared per-layer target (the mean ‖ΔW‖_F across adapters)
-    gives each expert an equal vote at every layer before the merge algorithm
-    (TIES / DARE-TIES) runs its own sparsification.
-
-    Only B is rescaled in-place (B_new = scale · B), so the rank-r structure
-    is preserved and the merge algorithm can still sparsify A and B separately.
-
-    Args:
-        peft_model:    A PeftModel with all adapters already loaded.
-        adapter_names: Ordered list of adapter name strings to normalise.
-    """
-    n_scaled = 0
-    with torch.no_grad():
-        for _, module in peft_model.named_modules():
-            if not (hasattr(module, "lora_A") and hasattr(module, "lora_B")):
-                continue
-            if not all(n in module.lora_A and n in module.lora_B for n in adapter_names):
-                continue
-
-            # ‖ΔW‖_F = ‖B @ A‖_F  for each adapter at this layer
-            norms = {}
-            for aname in adapter_names:
-                A = module.lora_A[aname].weight  # (r, d_in)
-                B = module.lora_B[aname].weight  # (d_out, r)
-                norms[aname] = float((B @ A).norm().item())
-
-            target = float(np.mean(list(norms.values())))
-            if target < 1e-12:
-                continue
-
-            for aname in adapter_names:
-                n = norms[aname]
-                if n < 1e-12:
-                    continue
-                module.lora_B[aname].weight.mul_(target / n)
-                n_scaled += 1
-
-    print(
-        f"[normalize_task_vectors] Rescaled B matrices in {n_scaled} "
-        f"(module, adapter) pairs → all adapters share the same per-layer "
-        f"‖ΔW‖_F before merging."
-    )
 
 
 def resolve_lora_to_merged_path(lora_paths, config):
@@ -247,18 +202,24 @@ def resolve_lora_to_merged_path(lora_paths, config):
         adapter_paths = [os.path.abspath(os.path.expanduser(lora_paths))]
         is_single = True
     else:
-        adapter_paths = [os.path.abspath(os.path.expanduser(p)) for p in lora_paths]
+        adapter_paths = [
+            os.path.abspath(os.path.expanduser(p)) for p in lora_paths
+        ]
         is_single = len(adapter_paths) == 1
 
     first_path = adapter_paths[0]
     first_adapter_config = os.path.join(first_path, "adapter_config.json")
-    if not os.path.isdir(first_path) or not os.path.isfile(first_adapter_config):
+    if not os.path.isdir(first_path) or not os.path.isfile(
+        first_adapter_config
+    ):
         return lora_paths
 
     with open(first_adapter_config, encoding="utf-8") as f:
         adapter_cfg = json.load(f)
 
-    base_model_id = config.get("model_id") or adapter_cfg.get("base_model_name_or_path")
+    base_model_id = config.get("model_id") or adapter_cfg.get(
+        "base_model_name_or_path"
+    )
     if not base_model_id:
         return lora_paths
 
@@ -268,12 +229,16 @@ def resolve_lora_to_merged_path(lora_paths, config):
 
     merged_dir = get_merged_path(lora_paths, config)
 
-    if os.path.isdir(merged_dir) and os.path.isfile(os.path.join(merged_dir, "config.json")):
+    if os.path.isdir(merged_dir) and os.path.isfile(
+        os.path.join(merged_dir, "config.json")
+    ):
         print(f"Reusing existing merged checkpoint: {merged_dir}")
         return merged_dir
 
     os.makedirs(merged_dir, exist_ok=True)
-    print(f"Merging LoRA adapter(s) {adapter_paths} with base {base_model_id} -> {merged_dir}")
+    print(
+        f"Merging LoRA adapter(s) {adapter_paths} with base {base_model_id} -> {merged_dir}"
+    )
 
     base_model = AutoModelForImageTextToText.from_pretrained(
         base_model_id,
@@ -284,7 +249,9 @@ def resolve_lora_to_merged_path(lora_paths, config):
     if is_single:
         peft_model = PeftModel.from_pretrained(base_model, first_path)
     else:
-        peft_model = PeftModel.from_pretrained(base_model, adapter_paths[0], adapter_name="adapter_0")
+        peft_model = PeftModel.from_pretrained(
+            base_model, adapter_paths[0], adapter_name="adapter_0"
+        )
         adapter_names = ["adapter_0"]
         for idx, apath in enumerate(adapter_paths[1:], start=1):
             name = f"adapter_{idx}"
@@ -293,12 +260,9 @@ def resolve_lora_to_merged_path(lora_paths, config):
         if weights is None:
             weights = [1.0] * len(adapter_names)
         elif len(weights) != len(adapter_names):
-            raise ValueError("Length of lora_merge_weights must match number of adapters")
-
-        # Optional: normalise per-layer ‖ΔW‖_F before merging
-        # Prevents a high-magnitude adapter from dominating the additive sum.
-        if config.get("lora_normalize_task_vectors", False):
-            _normalize_task_vectors(peft_model, adapter_names)
+            raise ValueError(
+                "Length of lora_merge_weights must match number of adapters"
+            )
 
         merged_adapter_name = combination_type
         peft_model.add_weighted_adapter(

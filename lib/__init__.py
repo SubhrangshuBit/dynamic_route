@@ -4,7 +4,7 @@
 from lib.dataset import RadiologyDataset
 from lib.model import load_model
 from lib.trainer import MRIVideoDataset, trainer_loader
-from lib.prompts import SYSTEM_PROMPT_QA, SYSTEM_PROMPT_RRG, prompts_list
+from lib.prompts import SYSTEM_PROMPT_QA, prompts_list
 
 __all__ = [
     "RadiologyDataset",
@@ -12,6 +12,5 @@ __all__ = [
     "MRIVideoDataset",
     "trainer_loader",
     "SYSTEM_PROMPT_QA",
-    "SYSTEM_PROMPT_RRG",
     "prompts_list",
 ]

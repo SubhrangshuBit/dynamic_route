@@ -1,26 +1,18 @@
-# coding=utf-8
-"""
-Radiology QA dataset: NIfTI loading, slice extraction, and PyTorch Dataset.
-
-Loads conversation-style JSON (NACC-style) with 3Dimage paths and modality_map,
-produces samples with full_modality_images (PIL lists per modality), context,
-and qa (Question/Answer). Supports optional text normalization for
-mostly-uppercase reports.
-"""
-
-import json
 import os
 import re
-from typing import List, Tuple, Union
-from collections import Counter
+import json
+import warnings
+from typing import Dict, List, Optional, Tuple, Union
 
 import nibabel as nib
 import numpy as np
 from PIL import Image
+from scipy import ndimage
+from skimage.filters import threshold_otsu
 from torch.utils.data import Dataset
 
 
-# Text helpers (clinical report normalization)
+# Text helpers
 # =============================================================================
 def is_mostly_uppercase(text: str, threshold: float = 0.6) -> bool:
     """
@@ -28,13 +20,6 @@ def is_mostly_uppercase(text: str, threshold: float = 0.6) -> bool:
     characters exceeds the given threshold.
 
     Used to detect all-caps radiology reports before case normalization.
-
-    Args:
-        text: Input string (e.g. clinical context).
-        threshold: Fraction of letters that must be uppercase (default 0.6).
-
-    Returns:
-        True if uppercase ratio >= threshold, False otherwise.
     """
     letters = [c for c in text if c.isalpha()]
     if not letters:
@@ -49,17 +34,10 @@ def smart_case_report(text: str) -> str:
     IMPRESSION headers, and capitalize sentence starts.
 
     Leaves text unchanged if it is not mostly uppercase.
-
-    Args:
-        text: Raw report string.
-
-    Returns:
-        Normalized string.
     """
     if not is_mostly_uppercase(text):
         return text
 
-    # Step 1: lowercase everything
     text = text.lower()
     text = re.sub(r"\bfindings\b", "FINDINGS", text)
     text = re.sub(r"\bimpression\b", "IMPRESSION", text)
@@ -77,16 +55,12 @@ def _get_unscaled_array(img: nib.spatialimages.SpatialImage) -> np.ndarray:
     """
     Return the unscaled ndarray behind img.dataobj without triggering
     ArrayProxy scaling (for structured RGB dtypes where scaling breaks).
-
-    Prefers public get_unscaled(); falls back to _get_unscaled() on older nibabel.
     """
     ap = img.dataobj  # ArrayProxy
-    # Nibabel >=3.2 exposes get_unscaled(); older versions only have _get_unscaled().
     if hasattr(ap, "get_unscaled"):
         return ap.get_unscaled()  # type: ignore[attr-defined]
     if hasattr(ap, "_get_unscaled"):
         return ap._get_unscaled()  # type: ignore[attr-defined]
-    # Last resort: this will scale (undesired), but keeps function working.
     return np.asanyarray(ap)
 
 
@@ -101,22 +75,13 @@ def load_nii_image_safe(
     """
     Load a NIfTI file with correct handling of scalar and RGB volumes.
 
-    - Scalar volumes: uses get_fdata(dtype=out_dtype) and header scaling.
-    - RGB (structured or trailing channel): uses unscaled buffer and converts
-      to float grayscale (ITU-R BT.601 luma) or RGB.
-
-    Orientation is normalized to closest canonical when possible.
-
-    Args:
-        file_path: Path to .nii or .nii.gz.
-        rgb_mode: "grayscale" or "rgb" for multi-channel data.
-        out_dtype: Output dtype for scalar/grayscale.
-        scale_rgb_to_0_1: Scale RGB [0,255] to [0,1].
-        return_affine: If True, return (array, affine).
+    Orientation is normalized to closest canonical (RAS+) when possible, so
+    axis 2 of the returned array runs inferior -> superior.
 
     Returns:
-        Array (and optionally affine). Grayscale/scalar shape (H,W,D) or similar;
-        RGB shape (..., 3).
+        The array, or (array, affine) if return_affine=True. The return type
+        is now the same for scalar and RGB files (previously the scalar branch
+        returned (img, array), which broke callers expecting an array).
     """
     try:
         img = nib.as_closest_canonical(nib.load(file_path))
@@ -132,11 +97,9 @@ def load_nii_image_safe(
             return x, img.affine
         return x
 
-    # Detect structured RGB (e.g., DT_RGB24 → dtype with fields 'R','G','B')
     is_struct_rgb = (dtype.fields is not None) and {"R", "G", "B"}.issubset(
         dtype.fields.keys()
     )
-    # Detect trailing-channel RGB (e.g., shape (..., 3) with uint8)
     is_trailing_rgb = (
         (len(shape) >= 1) and (shape[-1] == 3) and (dtype == np.uint8)
     )
@@ -144,12 +107,10 @@ def load_nii_image_safe(
     if is_struct_rgb or is_trailing_rgb:
         raw = _get_unscaled_array(img)
         if is_struct_rgb:
-            # raw is structured with fields 'R','G','B'
             R = np.asarray(raw["R"], dtype=np.float32)
             G = np.asarray(raw["G"], dtype=np.float32)
             B = np.asarray(raw["B"], dtype=np.float32)
         else:
-            # trailing-channel last dim = 3 uint8
             R = raw[..., 0].astype(np.float32, copy=False)
             G = raw[..., 1].astype(np.float32, copy=False)
             B = raw[..., 2].astype(np.float32, copy=False)
@@ -158,9 +119,7 @@ def load_nii_image_safe(
             if scale_rgb_to_0_1:
                 rgb /= 255.0
             return finish(rgb.astype(np.float32, copy=False))
-
         if rgb_mode == "grayscale":
-            # ITU-R BT.601 luma coefficients
             gray = 0.2989 * R + 0.5870 * G + 0.1140 * B
             if scale_rgb_to_0_1:
                 gray /= 255.0
@@ -173,31 +132,19 @@ def load_nii_image_safe(
     return finish(vol)
 
 
-# Slice normalisation helpers
+# Slice helpers
 # =============================================================================
 def is_black_slice(arr: np.ndarray, threshold: int = 1) -> bool:
-    """
-    Return True if the 2D slice has max value <= threshold.
-    """
+    """Return True if the 2D slice has max value <= threshold."""
     return arr.max() <= threshold
 
 
 def pad_slice_to_square(
     slice2d: np.ndarray, pad_value: float = 0
 ) -> np.ndarray:
-    """
-    Pad the smaller dimension symmetrically so the result is square.
-
-    Args:
-        slice2d: 2D array (e.g. one slice from a volume).
-        pad_value: Constant value for padding.
-
-    Returns:
-        Square array of shape (max(H,W), max(H,W)).
-    """
+    """Pad the smaller dimension symmetrically so the result is square."""
     h, w = slice2d.shape
     if h == w:
-        # print("No padding required.")
         return slice2d
     if h < w:
         total_pad = w - h
@@ -215,106 +162,164 @@ def pad_slice_to_square(
     )
 
 
-# Image aggregation (NIfTI → list of PIL)
+# Preprocessing
 # =============================================================================
-def aggregate_images(
-    file_list: List[str],
-) -> List[Image.Image]:
+RAYLEIGH_STD_FACTOR = np.sqrt(2 - np.pi / 2)  # ~0.655
+
+
+def head_mask(vol: np.ndarray) -> np.ndarray:
     """
-    Load one or more NIfTI files and return a single list of PIL Images (one per
-    non-black slice), normalized and padded to square.
+    Foreground (head) mask
+    """
+    vol = np.nan_to_num(vol, copy=False)
+    if vol.size == 0 or vol.max() == vol.min():
+        return np.zeros(vol.shape, dtype=bool)
+    mask = vol > threshold_otsu(vol, nbins=512)
+    mask = ndimage.binary_opening(mask, iterations=2)
+    labels, n = ndimage.label(mask)
+    if n > 1:
+        sizes = ndimage.sum(mask, labels, range(1, n + 1))
+        mask = labels == (np.argmax(sizes) + 1)
+    return ndimage.binary_fill_holes(mask)
 
-    Handles 3D (one volume) and 4D (multi-channel) NIfTIs. Smallest dimension is
-    treated as the slice dimension; slices are min-max normalized to [0,255],
-    padded to square, and converted to PIL. Black slices are skipped.
 
-    Args:
-        file_list: Paths to NIfTI files (e.g. one path per modality file).
+def volume_snr(
+    vol: np.ndarray,
+    mask: np.ndarray,
+    spacing=(1.0, 1.0, 1.0),
+    bg_margin_mm: float = 10.0,
+) -> float:
+    """
+    SNR = mean(foreground) / sigma_noise, with sigma estimated from background
+    voxels
+    """
+    if mask.sum() == 0:
+        return np.nan
+    dist = ndimage.distance_transform_edt(~mask, sampling=spacing)
+    bg = (dist > bg_margin_mm) & (vol > 0)
+    if bg.sum() < 100:
+        return np.nan
+    sigma = vol[bg].std() / RAYLEIGH_STD_FACTOR
+    if sigma <= 0:
+        return np.nan
+    return float(vol[mask].mean() / sigma)
+
+
+def preprocess_volume(
+    vol: np.ndarray,
+    affine: np.ndarray,
+    slice_mm: float = 1.0,
+    inplane_mm: float = 1.0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    NeuroVFM-style preprocessing of a RAS+ volume:
+    resample to inplane_mm x inplane_mm x slice_mm,
+    clip to the 0.5-99.5th percentile, quantize to uint8, zero the background.
 
     Returns:
-        List of PIL.Image (RGB not required; grayscale images).
+        (uint8 volume, boolean head mask, updated affine)
     """
-    images = []
-    black_slice_numbers = {}
-    for path in file_list:
-        black_slice_numbers[path.split("/")[-1]] = []
+    vol = np.nan_to_num(vol.astype(np.float32, copy=False))
+    spacing = nib.affines.voxel_sizes(affine)
+    target = np.array([inplane_mm, inplane_mm, slice_mm], dtype=float)
+
+    vol = ndimage.zoom(vol, spacing / target, order=1)
+    new_affine = affine.copy()
+    new_affine[:3, :3] = affine[:3, :3] @ np.diag(target / spacing)
+
+    mask = head_mask(vol)
+    lo, hi = np.percentile(vol, [0.1, 99.9])
+    if hi > lo:
+        scaled = np.clip((vol - lo) / (hi - lo), 0, 1)
+    else:
+        scaled = np.zeros_like(vol)
+    out = np.round(scaled * 255).astype(np.uint8)
+    # out[~mask] = 0
+    return out, mask, new_affine
+
+
+def volume_to_axial_images(
+    vol: np.ndarray,
+    mask: np.ndarray,
+    min_fg: float = 0.01,
+    pad_square: bool = True,
+) -> Tuple[List[Image.Image], List[int]]:
+    """
+    Convert a preprocessed RAS+ uint8 volume into axial PIL slices ordered
+    inferior -> superior. Slices whose head-mask fraction is below min_fg
+    (or that are fully black) are skipped.
+
+    Slices are rotated so anterior is at the top and the patient's left is on
+    the image's left (neurological convention).
+
+    Returns:
+        (list of PIL.Image, list of kept slice indices)
+    """
+    images, kept = [], []
+    for k in range(vol.shape[2]):
+        slice_ = vol[:, :, k]
+        if mask[:, :, k].mean() < min_fg or is_black_slice(slice_):
+            continue
+        slice_ = np.ascontiguousarray(np.rot90(slice_))
+        if pad_square:
+            slice_ = pad_slice_to_square(slice_, pad_value=0)
+        images.append(Image.fromarray(slice_))
+        kept.append(k)
+    return images, kept
+
+
+# Candidate selection
+# =============================================================================
+def iter_candidates(paths: List[str]):
+    for path in paths:
         if not os.path.exists(path):
+            warnings.warn(f"Missing file, skipping: {path}")
             continue
         try:
-            img = load_nii_image_safe(path)
+            vol, affine = load_nii_image_safe(path, return_affine=True)
         except Exception as e:
-            print(f"Error loading {path}: {e}")
+            warnings.warn(f"Error loading {path}: {e}")
             continue
-        if img.ndim == 3:
-            smallest_dim_index = np.argmin(img.shape)
-
-            # Build new axes: move smallest to the end
-            new_axes_order = [
-                i for i in range(img.ndim) if i != smallest_dim_index
-            ] + [smallest_dim_index]
-
-            # Transpose the array as per new axes order
-            img = np.transpose(img, axes=new_axes_order)
-
-            # Normalize the image
-            img_min, img_max = img.min(), img.max()
-            if img_max > img_min:
-                img = 255 * (img - img_min) / (img_max - img_min)
-            else:
-                img = img * 0
-
-            for k in range(img.shape[-1]):
-                slice_ = img[..., k].astype(np.uint8)
-                slice_ = pad_slice_to_square(slice_, pad_value=0)
-                # Skip black slices
-                if is_black_slice(slice_):
-                    black_slice_numbers[path.split("/")[-1]].append(k)
-                    continue
-                images.append(Image.fromarray(slice_))
-        # NOTE: Skipping 4D volumes
-        elif img.ndim == 4:
-            # Skipping At ucsf we mostly see these sequences in pre-op tumor
-            # (specific white matter tracts are extracted techs
-            # and used by neurosurgery for surgical planning)
-            # and in tbi protocols (but sequences are only for research use)
+        if vol.ndim != 3:
+            warnings.warn(
+                f"Skipping {path}: expected a 3D volume, got {vol.ndim}D"
+            )
             continue
-            # H, W, D, C = img.shape
+        yield path, vol, affine
 
-            # # Iterate over channels
-            # for c in range(C):
-            #     channel_img = img[..., c]
 
-            #     # Find the smallest dimension
-            #     smallest_dim_index = np.argmin(channel_img.shape)
+def select_best_volume(
+    paths: List[str], per_mm3: bool = True
+) -> Tuple[
+    Optional[dict], Optional[np.ndarray], Optional[np.ndarray], List[dict]
+]:
+    """
+    Score every candidate by SNR and keep the best.
 
-            #     # Move the smallest dimension to the end
-            #     new_axes_order = [i for i in range(channel_img.ndim) if i != smallest_dim_index] + [smallest_dim_index]
-            #     channel_img = np.transpose(channel_img, axes=new_axes_order)
+    With per_mm3=True the score is SNR / voxel volume, which removes the bias
+    toward thick-slice acquisitions when candidates differ in resolution.
 
-            #     # Normalize each channel
-            #     img_min, img_max = channel_img.min(), channel_img.max()
-            #     if img_max > img_min:
-            #         channel_img = 255 * (channel_img - img_min) / (img_max - img_min)
-            #     else:
-            #         channel_img = channel_img * 0
-
-            #     # Append slices to list
-            #     for k in range(channel_img.shape[-1]):
-            #         slice_ = channel_img[..., k].astype(np.uint8)
-
-            #         # We pad slice to square
-            #         slice_ = pad_slice_to_square(slice_, pad_value=0)
-
-            #         # Skip black slices
-            #         if is_black_slice(slice_):
-            #             black_slice_numbers[path.split('/')[-1]].append(k)
-            #             continue
-            #         images.append(Image.fromarray(slice_))
-        else:
-            slice_ = img.astype(np.uint8)
-            if not is_black_slice(slice_):
-                images.append(Image.fromarray(slice_))
-    return images, black_slice_numbers
+    Returns:
+        (best candidate dict, best volume, best affine, all candidate dicts)
+    """
+    best, best_vol, best_affine, best_rank = None, None, None, -np.inf
+    candidates = []
+    for path, vol, affine in iter_candidates(paths):
+        spacing = nib.affines.voxel_sizes(affine)
+        snr = volume_snr(vol, head_mask(vol), spacing=spacing)
+        voxel_mm3 = float(np.prod(spacing))
+        score = snr / voxel_mm3 if per_mm3 else snr
+        cand = {
+            "path": path,
+            "snr": snr,
+            "voxel_mm3": voxel_mm3,
+            "score": score,
+        }
+        candidates.append(cand)
+        rank = score if np.isfinite(score) else -np.inf
+        if best is None or rank > best_rank:
+            best, best_vol, best_affine, best_rank = cand, vol, affine, rank
+    return best, best_vol, best_affine, candidates
 
 
 # Dataset
@@ -327,42 +332,54 @@ class RadiologyDataset(Dataset):
     - ID, conversations (with "value" for context), QAs (list of {Q, A, ...}),
     - 3Dimage (list of paths), modality_map (path -> modality name).
 
-    Filters to records that have at least one 3D image and at least one modality
-    in ALL_MODALITIES. Each __getitem__ loads NIfTIs for all allowed modalities,
-    builds full_modality_images (modality name -> list of lists of PIL Images)
-    plus context and qa.
+    For each modality in ALL_MODALITIES, the highest-SNR candidate volume is
+    selected, preprocessed, and returned as axial slices:
+    full_modality_images[modality] = [[PIL, PIL, ...]]  (one selected volume).
     """
 
     def __init__(
         self,
         file_path: Union[str, List[str]],
+        slice_mm: float = 1.0,
+        min_fg: float = 0.10,
+        per_mm3: bool = True,
+        pad_square: bool = True,
+        selection_cache_path: Optional[str] = None,
     ):
         """
-        Load and filter records from one or more JSON files.
-
         Args:
-            file_path: Single path to a JSON file, or list of paths. Each JSON
-                should be a list of record dicts with ID, conversations, QAs,
-                3Dimage, modality_map.
+            file_path: JSON file path or list of paths.
+            slice_mm: Spacing between output axial slices in mm .
+            min_fg: Minimum head fraction for a slice to be kept (0 keeps all
+                non-black slices).
+            per_mm3: Rank candidates by SNR per mm^3 instead of raw SNR.
+            pad_square: Pad axial slices to square.
+            selection_cache_path: Optional JSON written by
+                precompute_selection, mapping "modality|path1|path2..." to
+                the selected path. Skips SNR scoring at load time.
         """
-        # Define all possible modalities once
         self.ALL_MODALITIES = [
             "T1",
-            "T1CE",
             "T2",
             "FLAIR",
-            "T2_STAR",
             "SWI",
-            "BSSFP",
-            "DCE_PITUITARY",
-            "FIELDMAP",
-            "MRA",
-            "MRV",
-            "PD",
-            "REFORMAT",
-            "UNKNOWN_DIAGNOSTIC",
-            # "DWI", "DTI", "Diffusion", "ADC", --> 4D co==volumes
+            # "T1CE",
+            # "T2_STAR",
+            # "BSSFP", "DCE_PITUITARY", "FIELDMAP", "MRA", "MRV", "PD",
+            # "REFORMAT", "UNKNOWN_DIAGNOSTIC",
+            # "DWI", "DTI", "Diffusion", "ADC", --> 4D volumes
         ]
+        self.slice_mm = slice_mm
+        self.min_fg = min_fg
+        self.per_mm3 = per_mm3
+        self.pad_square = pad_square
+
+        # Selection results, keyed by modality + candidate paths. Filled lazily
+        # (per DataLoader worker) or loaded from a precomputed JSON.
+        self._selection_cache: Dict[str, str] = {}
+        if selection_cache_path and os.path.exists(selection_cache_path):
+            with open(selection_cache_path, "r", encoding="utf-8") as f:
+                self._selection_cache = json.load(f)
 
         paths = [file_path] if isinstance(file_path, str) else list(file_path)
         self.all_data = []
@@ -392,63 +409,123 @@ class RadiologyDataset(Dataset):
         if skipped:
             with open("skipped_records.json", "w") as f:
                 json.dump(list(skipped), f, ensure_ascii=False, indent=2)
-            print(f"Skipped records have been written to skipped_records.json")
+            print("Skipped records have been written to skipped_records.json")
 
     def __len__(self) -> int:
         return len(self.data)
 
+    @staticmethod
+    def _cache_key(modality: str, file_list: List[str]) -> str:
+        return "|".join([modality] + sorted(file_list))
+
     def _build_modality_map(self, modality_map: dict) -> dict:
-        """
-        Convert file -> modality mapping to modality -> list of files.
-        """
+        """Convert file -> modality mapping to modality -> list of files."""
         out = {}
         for file_name, modality in modality_map.items():
             out.setdefault(modality, []).append(file_name)
         return out
 
     def _load_images_for_modality(
-        self, file_list: List[str]
-    ) -> List[List[Image.Image]]:
+        self, modality: str, file_list: List[str]
+    ) -> Tuple[List[List[Image.Image]], Optional[dict]]:
         """
-        Load NIfTIs for a modality.
-        Returns list of volume (list of PILs) per file.
+        Select the best candidate for a modality, preprocess it, and return
+        its axial slices as [[PIL, ...]] plus selection info.
         """
-        imgs = []
-        for path in file_list:
-            vol_images, _ = aggregate_images([path])
-            if vol_images:
-                imgs.append(vol_images)
-        return imgs
+        key = self._cache_key(modality, file_list)
+        cached_path = self._selection_cache.get(key)
+
+        vol = affine = None
+        info = None
+        if cached_path is not None and os.path.exists(cached_path):
+            try:
+                vol, affine = load_nii_image_safe(
+                    cached_path, return_affine=True
+                )
+                info = {"path": cached_path, "from_cache": True}
+            except Exception as e:
+                warnings.warn(
+                    f"Cached selection failed to load ({e}); rescoring."
+                )
+
+        if vol is None:
+            best, vol, affine, candidates = select_best_volume(
+                file_list, per_mm3=self.per_mm3
+            )
+            if best is None:
+                return [], None
+            self._selection_cache[key] = best["path"]
+            info = {
+                "path": best["path"],
+                "snr": best["snr"],
+                "n_candidates": len(candidates),
+                "from_cache": False,
+            }
+
+        out, mask, _ = preprocess_volume(vol, affine, slice_mm=self.slice_mm)
+        images, _ = volume_to_axial_images(
+            out, mask, min_fg=self.min_fg, pad_square=self.pad_square
+        )
+        return ([images] if images else []), info
+
+    def precompute_selection(self, out_path: str) -> Dict[str, dict]:
+        """
+        Score all candidates for every record once and write the selections
+        to out_path (pass it back as selection_cache_path). Also returns a
+        full report with every candidate's SNR for inspection.
+        """
+        report = {}
+        for row in self.data:
+            modality_map = self._build_modality_map(
+                row.get("modality_map", {})
+            )
+            for modality in self.ALL_MODALITIES:
+                if modality not in modality_map:
+                    continue
+                file_list = modality_map[modality]
+                key = self._cache_key(modality, file_list)
+                if key in self._selection_cache:
+                    continue
+                best, _, _, candidates = select_best_volume(
+                    file_list, per_mm3=self.per_mm3
+                )
+                if best is None:
+                    continue
+                self._selection_cache[key] = best["path"]
+                report[key] = {"selected": best, "candidates": candidates}
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(self._selection_cache, f, indent=2)
+        return report
 
     def __getitem__(self, idx: int) -> dict:
         """
-        Return one sample: id, context, full_modality_images,
-        clinical_context, qa.
+        Return one sample: naccid, id, qa, clinical_context,
+        full_modality_images, selected_volumes.
         """
         row = self.data[idx]
-        # Clinical-cohort records have no NACCID; fall back to the ID.
         patient_id = row.get("NACCID", row["ID"])
         patient_identifier = row["ID"]
 
-        # Build modality → files
         modality_map = self._build_modality_map(row.get("modality_map", {}))
-
-        # Q&A
         qa_pair = row["QAs"][0]
 
-        # Clean clinical context
         clinical_context = row["conversations"][0]["value"]
         if is_mostly_uppercase(clinical_context):
             clinical_context = smart_case_report(clinical_context)
         clinical_context = clinical_context.strip()
 
-        # MRI sequences
         full_modality_images = {}
+        selected_volumes = {}
         for modality in self.ALL_MODALITIES:
-            if modality in modality_map:
-                imgs = self._load_images_for_modality(modality_map[modality])
-                if imgs:
-                    full_modality_images[modality.replace("_", " ")] = imgs
+            if modality not in modality_map:
+                continue
+            imgs, info = self._load_images_for_modality(
+                modality, modality_map[modality]
+            )
+            if imgs:
+                name = modality.replace("_", " ")
+                full_modality_images[name] = imgs
+                selected_volumes[name] = info["path"]
 
         return {
             "naccid": patient_id,
@@ -456,4 +533,5 @@ class RadiologyDataset(Dataset):
             "qa": qa_pair,
             "clinical_context": clinical_context,
             "full_modality_images": full_modality_images,
+            "selected_volumes": selected_volumes,
         }

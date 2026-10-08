@@ -18,7 +18,6 @@ def main(config):
     """Run the training pipeline."""
     dataset_name = config.get("dataset_name")
     num_training_epoch = config.get("num_training_epoch")
-    task = config.get("task")
 
     print("Starting training...")
     model, processor = load_model(config)
@@ -31,26 +30,32 @@ def main(config):
         base_dir = config.get("multitask_base_dir", "dataset/naccqa")
         print(f"Multi-task training: loading all tasks from {base_dir}")
         dataset = load_multitask_dataset(base_dir, "train", config, processor)
-        eval_dataset = load_multitask_dataset(base_dir, "val", config, processor)
+        eval_dataset = load_multitask_dataset(
+            base_dir, "val", config, processor
+        )
     else:
-        train_dataset_path = config.get("train_dataset_path").format(dataset_name=dataset_name)
-        val_dataset_path = config.get("val_dataset_path").format(dataset_name=dataset_name)
+        train_dataset_path = config.get("train_dataset_path").format(
+            dataset_name=dataset_name
+        )
+        val_dataset_path = config.get("val_dataset_path").format(
+            dataset_name=dataset_name
+        )
         dataset = load_dataset(train_dataset_path, config, processor)
         eval_dataset = load_dataset(val_dataset_path, config, processor)
 
     trainer = trainer_loader(
-        config,
         model=model,
+        config=config,
         processor=processor,
         dataset=dataset,
-        labels=getattr(dataset, "path_labels", None),
-        task=task,
         eval_dataset=eval_dataset,
         num_training_epoch=num_training_epoch,
     )
 
     if config.get("resume_from_checkpoint", False):
-        trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
+        trainer.train(
+            resume_from_checkpoint=config.get("resume_from_checkpoint")
+        )
     else:
         trainer.train()
 
@@ -59,10 +64,23 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--seed", type=int, default=None, help="Random seed (overrides train_config.yml)")
-    parser.add_argument("--dataset_name", type=str, default=None, help="Dataset name (overrides train_config.yml)")
     parser.add_argument(
-        "--experiment_name", type=str, default=None, help="Experiment name (overrides train_config.yml)"
+        "--seed",
+        type=int,
+        default=None,
+        help="Random seed (overrides train_config.yml)",
+    )
+    parser.add_argument(
+        "--dataset_name",
+        type=str,
+        default=None,
+        help="Dataset name (overrides train_config.yml)",
+    )
+    parser.add_argument(
+        "--experiment_name",
+        type=str,
+        default=None,
+        help="Experiment name (overrides train_config.yml)",
     )
     parser.add_argument(
         "--fold",

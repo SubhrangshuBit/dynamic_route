@@ -1,9 +1,11 @@
-# ==== Experiment ==== #
+# Experiment
+# =============================================================================
 seed: 42
 dataset_name: "test"
 experiment_name: "test"
 
-# ==== Model ==== #
+# Model
+# =============================================================================
 model_id: "Qwen/Qwen3.5-4B"
 
 # LoRA (set use_lora: True to enable)
@@ -12,25 +14,19 @@ lora_r: 16
 lora_alpha: 32
 lora_dropout: 0.10
 
-# Per-module rank/alpha overrides (keys are regex patterns).  These cover every entry in
-# lora_target_modules, so they fully override lora_r/lora_alpha above.  Kept at 8/16 to match
-# BSH and LHMC — the three adapters are merged together, so their geometry has to agree.
+# Per-module rank/alpha overrides (keys are regex patterns).
 lora_rank_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 8
-  '.*visual.merger\.linear_fc\..*': 8
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 8
   '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 8
 
 lora_alpha_pattern:
   '.*visual\.blocks\..*\.attn\.qkv.*': 16
-  '.*visual.merger\.linear_fc\..*': 16
   '.*model\.language_model\.layers\..*\.self_attn\.(q|k|v|o)_proj.*': 16
   '.*model\.language_model\.layers\..*\.linear_attn\.(in_proj_qkv|out_proj).*': 16
 
 lora_target_modules:
   - "visual.blocks.*.attn.qkv"
-  - "model.visual.merger.linear_fc1"
-  - "model.visual.merger.linear_fc2"
   - "model.language_model.layers.*.self_attn.q_proj"
   - "model.language_model.layers.*.self_attn.k_proj"
   - "model.language_model.layers.*.self_attn.v_proj"
@@ -40,72 +36,32 @@ lora_target_modules:
 train_vision_encoder: False
 train_vision_merger: False
 
-# Top-k layer selection for LoRA adapters
-#   "all"       – apply LoRA to every resolved target module (default).
-#   "random"    – randomly sample lora_top_k modules without replacement.
-#   "top-grads" – keep the max-k and min-k layers by score
-lora_top_k_algo: "all"
-lora_top_k: null
-lora_attr_path: "dataset/attributions/attr_results.pt"
-lora_init_mode: "default"            # omit or "default" for standard PEFT init
-
-# Enforce subspace constraint
-lora_grad_projection: true            # omit or false to skip update projection
-lora_proj_mode: "penalty"             # "hard" = per-step projection | "penalty" = soft loss reg
-lora_proj_penalty_weight: 0.0002      # beta; used when "penalty"
-lora_proj_penalty_normalize: true     # divide each layer term its max => per-layer fraction in [0, 1]
-lora_proj_task_partition: true        # true = give each task a disjoint slice of W0's singular basis
-lora_merge_task_set:                  # the a-prior set of tasks that will be merged
-  - LHMC
-  - BSH
-  - BMC
-lora_proj_reserve_top_m: 64           # reserve the top-m singular directions as shared "protected" space
-# NOTE — max_k sizes the kept subspace (and caps each task's band when task_partition=true).
-lora_proj_max_k: 1024                 # HIGH for column_space, LOW for null_space (see note above)
-lora_proj_space: "column_space"       # "column_space" (top-k) or "null_space" (complement of top-k)
-lora_grad_projection_steps: null      # null = always project; N = project for first N steps, then standard GD
-lora_init_mode: "default"             # default: Kaiming init
-
-# ==== Dataset ==== #
+# Dataset
+# =============================================================================
 train_dataset_path: "dataset/clinicalqa/${dataset_name}/${dataset_name}_DATA_fold${fold}_train.json"
 test_dataset_path:  "dataset/clinicalqa/${dataset_name}/${dataset_name}_DATA_test.json"
-# Study-stratified ~1k-record subsample of the fold val split (lib/data/subsample_val.py).
-# The full fold val is thousands of exploded QA records and eval is a full forward pass
-# over all of them at every save_steps, which is too slow to select checkpoints with.
+# Study-stratified ~1k-record subsample of the fold val split.
 val_dataset_path:   "dataset/clinicalqa/${dataset_name}/${dataset_name}_DATA_fold${fold}_valsub.json"
 
 # Task
-task: "QA"
 use_multitask: False
 multitask_base_dir: "dataset/naccqa"
-# Restrict multi-task loading to these subdirectory names; set to null (or omit) to load all tasks.
+# Restrict multi-task loading to these subdirectory names
 multitask_tasks:
   - "LHMC"
   - "BSH"
   - "BMC"
 
-# ==== MRI Configuration ==== #
+# MRI Configuration
 img_size: 128            # Frame resolution (pixels)
 num_slice: 32            # Max slices selected per volume
 temporal_merge_size: 2   # Frame count must be divisible by this
 
-# ==== Training ==== #
-# Class labels used by the DelayedWeightedSampler (must match RadiologyDataset.path_labels).
-# The clinical cohorts carry no NORMAL field, so RadiologyDataset sets path_labels = None and
-# there is nothing to weight; None (the string) is the sentinel that skips the sampler.
-answer_options: None
-
-class_weight_temp: 1.0
-
-# Optimizer steps to train on the natural label distribution before the weighted
-# sampler turns on (0 = weighted from step 0).  Draws per epoch are unchanged.
-sampler_warmup_steps: 0
-
+# Training
+# =============================================================================
 train_batch_size: 1
 train_max_len: 16384
-num_training_epoch: 1   # 1766 studies x ~8 QAs; 1860 steps/epoch -> 1860 optimizer steps
-# Records carry ~27 volumes each (vs ~9 for NACC) and every one is re-loaded and re-encoded
-# to mp4 in the worker, so the input pipeline is the throughput bound.  MAIN.sh asks for 16 slots.
+num_training_epoch: 1   # 1766 studies x ~8 QAs; 1860 steps/epoch
 dataloader_num_workers: 12
 attn_implementation: "flash_attention_2"
 
@@ -114,8 +70,8 @@ optim : "paged_adamw_8bit" # "adamw_torch", "paged_adamw_8bit"
 learning_rate: 0.00003
 lr_scheduler_type: "cosine"
 warmup_ratio: 0.03
-weight_decay: 0.10
-max_grad_norm: 0.5
+weight_decay: 0.05
+max_grad_norm: 1.0
 gradient_accumulation_steps: 8
 gradient_checkpointing: True
 early_stopping_patience: 3
@@ -125,11 +81,11 @@ fp16: False
 bf16: True
  
 # Device
-device_map: null  # must be null for multi-GPU DDP/DeepSpeed; "auto" causes device conflicts across ranks
+device_map: null  # must be null for multi-GPU DDP/DeepSpeed
 
-# ==== Checkpointing & Logging ==== #
+# Checkpointing & Logging
 save_strategy: "steps"
-save_steps: 250          # = eval_steps; ~7 eval/checkpoint points across the 1860-step run
+save_steps: 100          # = eval_steps
 save_total_limit: 3
 save_only_model: False
 checkpoint_retention: "best"
@@ -141,12 +97,12 @@ wandb_run_name: "${dataset_name}_${experiment_name}_fold${fold}"
 # Resume from checkpoint
 # resume_from_checkpoint: "${save_dir}/checkpoint-100/"
 
-# ==== Paths ==== #
+# Paths
 save_dir:        "save_folder/checkpoints/${experiment_name}/${dataset_name}/fold${fold}/"
 logs_save_dir:   "save_folder/logs/${experiment_name}/${dataset_name}/fold${fold}/"
 result_dir:      "results/${experiment_name}/${dataset_name}/fold${fold}/"
 video_folder:    "vllm_cache/${dataset_name}/"
 
-# ==== HuggingFace tokens ==== # (replace with your own or use environment variables)
-hf_read_token: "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"   # Set HF_TOKEN env var or paste your read token here
-hf_write_token: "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"  # Optional: for pushing models to HuggingFace Hub
+# HuggingFace tokens
+hf_read_token: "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"
+hf_write_token: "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"

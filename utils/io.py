@@ -10,15 +10,13 @@ import yaml
 
 import torch
 
-# =============================================================================
+
 # LoRA config printer
 # =============================================================================
-
-
 def print_lora_eval_config(config: dict, target_modules: list) -> None:
     """
     Print the resolved LoRA configuration as a YAML block that can be
-    copy-pasted directly into eval_config.yml → lora_target_modules.
+    copy-pasted directly into eval_config.yml -> lora_target_modules.
     """
     bar = "=" * 70
     lines = [
@@ -42,7 +40,9 @@ def print_lora_eval_config(config: dict, target_modules: list) -> None:
         for k, v in alpha_pattern.items():
             lines.append(f"  '{k}': {v}")
 
-    lines.append(f"lora_target_modules:  # {len(target_modules)} resolved modules")
+    lines.append(
+        f"lora_target_modules:  # {len(target_modules)} resolved modules"
+    )
     for m in target_modules:
         lines.append(f'  - "{m}"')
 
@@ -50,11 +50,8 @@ def print_lora_eval_config(config: dict, target_modules: list) -> None:
     print("\n".join(lines))
 
 
-# =============================================================================
 # Reproducibility
 # =============================================================================
-
-
 def seed_everything(seed: int = 42) -> None:
     """Seed all relevant RNGs for reproducibility."""
     random.seed(seed)
@@ -78,13 +75,13 @@ def seed_everything(seed: int = 42) -> None:
     print(f"Seed set to {seed}")
 
 
-# =============================================================================
 # Config
 # =============================================================================
-
-
 def load_dataset(path: str, config, processor):
-    """Load a RadiologyDataset from a JSON file or directory of JSONs, wrapped in MRIVideoDataset."""
+    """
+    Load a RadiologyDataset from a JSON file or directory of JSONs,
+    wrapped in MRIVideoDataset.
+    """
     from lib.dataset import RadiologyDataset
     from lib.trainer import MRIVideoDataset
 
@@ -102,11 +99,12 @@ def load_dataset(path: str, config, processor):
 
 
 def load_config(file_name, overrides=None):
-    """Load and resolve variable substitutions in a YAML config file.
+    """
+    Load and resolve variable substitutions in a YAML config file.
 
     overrides: optional dict of key/value pairs applied to the raw config
-    *before* ``${...}`` template substitution, so path templates like
-    ``save_dir: "save_folder/checkpoints/${experiment_name}/..."`` pick up the
+    *before* ${} template substitution, so path templates like
+    save_dir: "save_folder/checkpoints/${experiment_name}/..." pick up the
     overridden values.
     """
     from string import Template
@@ -131,11 +129,8 @@ def load_config(file_name, overrides=None):
     return _resolve(config, mapping)
 
 
-# =============================================================================
 # Logging
 # =============================================================================
-
-
 class CustomStream:
     """Dual output stream: writes to both a log file and the console."""
 
@@ -167,7 +162,10 @@ def pretty_print_qa(
 ):
     """Pretty-print a QA example showing input conversation, output, and prediction."""
     try:
-        if torch.distributed.is_available() and torch.distributed.is_initialized():
+        if (
+            torch.distributed.is_available()
+            and torch.distributed.is_initialized()
+        ):
             if torch.distributed.get_rank() != 0:
                 return
     except Exception:
@@ -210,7 +208,9 @@ def pretty_print_qa(
     if tokenizer is not None and output_ids is not None:
         try:
             if output_ids.numel():
-                txt = tokenizer.decode(output_ids[0], skip_special_tokens=True).strip()
+                txt = tokenizer.decode(
+                    output_ids[0], skip_special_tokens=True
+                ).strip()
                 n_tok = int(output_ids[0].shape[0])
                 print(f"  [{n_tok} tokens]: {txt[:max_chars]}")
         except Exception:
@@ -221,7 +221,9 @@ def pretty_print_qa(
     if labels is not None and tokenizer is not None:
         try:
             m = labels[0] != -100
-            txt = tokenizer.decode(labels[0][m][:200].tolist(), skip_special_tokens=False)
+            txt = tokenizer.decode(
+                labels[0][m][:200].tolist(), skip_special_tokens=False
+            )
             n_sup = int(m.sum())
             n_tot = labels[0].numel()
             print(f"\n  LABELS [{n_sup}/{n_tot} supervised]")
@@ -237,7 +239,10 @@ def pretty_print_qa(
 
 
 def _probe_video(url: str):
-    """Return (n_frames, duration_s) for a local video file path or file:// URL, or (None, None) on failure."""
+    """
+    Return (n_frames, duration_s) for a local video file path or
+    file:// URL, or (None, None) on failure.
+    """
     try:
         import cv2
 
@@ -303,11 +308,8 @@ def _render_conversation(conversation: list, max_chars: int) -> str:
     return "\n".join(lines)[:max_chars]
 
 
-# =============================================================================
 # Training helpers
 # =============================================================================
-
-
 def get_assistant_marker_variants(tokenizer, markers=None):
     """Get token-id variants for assistant turn markers (for label masking)."""
     if markers is None:
@@ -340,11 +342,15 @@ def mask_labels_for_assistant(batch, texts, pad_token_id, marker_variants):
             if found:
                 break
         if not found:
-            warnings.warn(f"Sample {i}: assistant marker not found; training on full sequence.")
+            warnings.warn(
+                f"Sample {i}: assistant marker not found; training on full sequence."
+            )
         labels[i][batch["input_ids"][i] == pad_token_id] = -100
         valid = (labels[i] != -100).sum().item()
         if valid == 0:
-            for k in range(len(labels[i]) - 1, max(len(labels[i]) - 11, -1), -1):
+            for k in range(
+                len(labels[i]) - 1, max(len(labels[i]) - 11, -1), -1
+            ):
                 if batch["input_ids"][i][k] != pad_token_id:
                     labels[i][k] = batch["input_ids"][i][k]
                     if (labels[i] != -100).sum() >= 5:
@@ -359,7 +365,13 @@ def compute_token_stats(input_ids, labels, pad_token_id):
     actual_tokens = pad_mask.sum().item()
     answer_tokens = (labels != -100).sum().item()
     prompt_tokens = actual_tokens - answer_tokens
-    return actual_tokens, answer_tokens, prompt_tokens, input_ids.shape[-1], input_ids.shape[0]
+    return (
+        actual_tokens,
+        answer_tokens,
+        prompt_tokens,
+        input_ids.shape[-1],
+        input_ids.shape[0],
+    )
 
 
 def print_parameters(model):

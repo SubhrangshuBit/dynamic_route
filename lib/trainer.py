@@ -28,7 +28,7 @@ from utils.io import (
     mask_labels_for_assistant,
     pretty_print_qa,
 )
-from utils.metrics import compute_qa_metrics, compute_clinical_metrics
+from utils.metrics import compute_qa_metrics
 from utils.video import (
     images_to_video,
     load_video_with_metadata,

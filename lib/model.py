@@ -1,65 +1,21 @@
 # coding=utf-8
-"""
-Vision-language model loading.
-"""
-
-import warnings
-import contextlib
-
 import torch
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from utils.io import print_lora_eval_config
 
-
-# Suppress noisy library warnings
-# =============================================================================
-def _setup_warnings():
-    warnings.filterwarnings("ignore", message=".*torchcodec.*")
-    warnings.filterwarnings("ignore", message=".*torchvision.*")
-    warnings.filterwarnings("ignore", message=".*TorchCodec.*")
-    warnings.filterwarnings("ignore", message=".*torch_dtype.*")
-    warnings.filterwarnings("ignore", message=".*TRANSFORMERS_CACHE.*")
-    warnings.filterwarnings("ignore", message=".*use_cache.*")
-    warnings.filterwarnings("ignore", message=".*video decoding.*")
-    warnings.filterwarnings("ignore", message=".*deprecated.*video.*")
-    warnings.filterwarnings(
-        "ignore",
-        category=UserWarning,
-        module="transformers.video_processing_utils",
-    )
-    warnings.filterwarnings(
-        "ignore", category=UserWarning, module="transformers.video_utils"
-    )
-    warnings.filterwarnings(
-        "ignore", category=UserWarning, module="torchvision"
-    )
-    warnings.filterwarnings(
-        "ignore", category=UserWarning, module="torch.utils.checkpoint"
-    )
-    warnings.filterwarnings(
-        "ignore", category=FutureWarning, module="transformers"
-    )
-    warnings.filterwarnings("ignore", category=DeprecationWarning)
-
-
-_setup_warnings()
-
-
 # LoRA target module resolution
-# =============================================================================
+# ------------------------------------------------------------------------------
 def _expand_lora_targets(model, patterns: list) -> list:
     """
     Resolve target module patterns against the model's named modules.
 
-    Patterns containing '*' are treated as glob wildcards where '*' matches
-    exactly one dot-separated path segment (e.g. "visual.blocks.*.attn.qkv"
-    expands to "visual.blocks.0.attn.qkv", "visual.blocks.1.attn.qkv", ...).
+    Patterns containing '*' matches exactly one dot-separated path segment 
+    (e.g. "visual.blocks.*.attn.qkv" expands to 
+    "visual.blocks.0.attn.qkv", "visual.blocks.1.attn.qkv", ...).
 
     Returns a deduplicated list of module name suffixes ready for LoraConfig.
     """
-    import re
-
     all_names = [name for name, _ in model.named_modules() if name]
     resolved = []
 
@@ -68,7 +24,6 @@ def _expand_lora_targets(model, patterns: list) -> list:
             resolved.append(pattern)
             continue
 
-        # '*' -> match any single non-dot segment; anchor to name boundary
         regex_body = re.escape(pattern).replace(r"\*", "[^.]+")
         regex = re.compile(r"(?:(?<=\.)|^)" + regex_body + r"$")
 
@@ -98,28 +53,19 @@ def _expand_lora_targets(model, patterns: list) -> list:
 
 
 # Parameter freezing helpers
-# =============================================================================
+# ------------------------------------------------------------------------------
 def freeze_all(model):
-    """
-    Freeze all model parameters.
-    """
     for param in model.parameters():
         param.requires_grad = False
 
 
 def unfreeze_vision(model):
-    """
-    Unfreeze the visual encoder (model.visual), if present.
-    """
     if hasattr(model, "visual"):
         for p in model.visual.parameters():
             p.requires_grad = True
 
 
 def unfreeze_vision_merger(model):
-    """
-    Unfreeze the vision-to-language projection module, if present.
-    """
     for name in [
         "multi_modal_projector",
         "vision_merger",
@@ -133,26 +79,8 @@ def unfreeze_vision_merger(model):
             print(f"[model] Unfroze vision merger: {name}")
             break
 
-
-def _zero3_gather(params: list, modifier_rank=None):
-    """
-    Gather ZeRO-3 sharded params. modifier_rank=0 broadcasts writes;
-    None is read-only. No-op without DeepSpeed.
-    """
-    try:
-        import deepspeed
-
-        return deepspeed.zero.GatheredParameters(
-            params, modifier_rank=modifier_rank
-        )
-    except ImportError:
-        return contextlib.nullcontext()
-
-
 # Model loading
-# =============================================================================
-
-
+# ------------------------------------------------------------------------------
 def load_model(config: dict):
     """
     Load a vision-language model and processor from config.

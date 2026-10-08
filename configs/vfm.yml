@@ -1,0 +1,47 @@
+# NeuroVFM ViT: per-dataset fine-tuning + model merging (see vfm/README.md)
+seed: 42
+dataset: BRATS                       # ARC | BRATS | MSLESSEG | NACC
+datasets: [ARC, BRATS, MSLESSEG, NACC]
+
+# Paths
+weights_dir: /projectnb/vkolagrp/projects/neurovfm-llm
+data_dir: dataset/researchqa
+cache_dir: save_folder/vfm/cache
+out_dir: save_folder/vfm/runs
+result_dir: results/vfm
+
+# Data
+modalities: [T1, T1CE, T2, FLAIR, SWI]    # one volume per modality; others (SWI, ...) dropped
+split: [0.7, 0.1, 0.2]                    # patient-level train/val/test
+min_class_count: 10                       # classes with fewer studies are ignored; variables need >= 2 classes
+drop_answers: [Unknown]
+
+# Fine-tuning
+ft_mode: head                        # head | full | attn | lora | talos
+head_run: head                       # stage-1 run whose head initialises stage 2
+freeze_head: true                    # keep the stage-1 head fixed while tuning the backbone
+lora_r: 16
+lora_alpha: 32
+lora_targets: [mixer.qkv, mixer.proj]
+talos_sparsity: 0.9                  # fraction of backbone weights kept frozen
+talos_batches: 32
+sam_rho: 0.0                         # > 0 enables ASAM (Lee et al., ICLR 2025)
+
+# Optimisation
+epochs: 20
+batch_size: 4
+head_lr: 1.0e-4
+backbone_lr: 1.0e-5
+weight_decay: 0.05
+warmup: 0.05
+num_workers: 8
+select_metric: auroc                 # bacc | auroc | f1 | nll (class-balanced, lower is better)
+select_weighted: true                # weight variables by their labelled val studies when selecting
+tune_cutoff: true                    # test bacc/f1 use per-variable cut-offs fitted on val
+tag: ""                              # appended to the run name (e.g. sweeps); stage 2 then needs head_run=head_<tag>
+
+# Merging (vfm.evaluate)
+merge_runs: full                     # run name whose per-dataset task vectors are merged
+merge_methods: [avg, ta, ties]
+lams: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+ties_k: 0.2
